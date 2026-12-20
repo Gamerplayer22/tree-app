@@ -46,20 +46,31 @@ function patchChildren(a, b) {
       if (na.nodeValue !== nb.nodeValue) na.nodeValue = nb.nodeValue;
       continue;
     }
+    // Form fields: only overwrite what the person typed or picked when the screen's own
+    // value for that field changed (for example after a save), never just because it re-drew.
+    const tag = na.nodeName;
+    const before = tag === 'INPUT' ? [na.getAttribute('value'), na.hasAttribute('checked')]
+      : tag === 'TEXTAREA' ? na.defaultValue
+        : tag === 'SELECT' ? na.querySelector('option[selected]')?.value : null;
     patchAttrs(na, nb);
     if (na.hasAttribute('data-keep')) continue;
-    const tag = na.nodeName;
     if (tag === 'TEXTAREA') {
-      if (na !== document.activeElement && na.value !== nb.value) na.value = nb.value;
+      if (before !== nb.value) {
+        na.defaultValue = nb.value;
+        if (na !== document.activeElement) na.value = nb.value;
+      }
       continue;
     }
     patchChildren(na, nb);
     if (tag === 'INPUT') {
-      if (na.type === 'checkbox' || na.type === 'radio') na.checked = nb.hasAttribute('checked');
-      else if (na !== document.activeElement && na.value !== (nb.getAttribute('value') ?? '')) na.value = nb.getAttribute('value') ?? '';
-    } else if (tag === 'SELECT' && na !== document.activeElement) {
+      if (na.type === 'checkbox' || na.type === 'radio') {
+        if (before[1] !== nb.hasAttribute('checked')) na.checked = nb.hasAttribute('checked');
+      } else if (before[0] !== nb.getAttribute('value') && na !== document.activeElement) {
+        na.value = nb.getAttribute('value') ?? '';
+      }
+    } else if (tag === 'SELECT') {
       const chosen = nb.querySelector('option[selected]');
-      na.value = chosen ? chosen.value : (nb.querySelector('option')?.value ?? '');
+      if (before !== chosen?.value && na !== document.activeElement) na.value = chosen ? chosen.value : (nb.querySelector('option')?.value ?? '');
     } else if (tag === 'DETAILS') {
       na.open = nb.hasAttribute('open') || na.open;
     }

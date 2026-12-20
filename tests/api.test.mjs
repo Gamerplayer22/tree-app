@@ -197,6 +197,45 @@ await step('export has data and no passwords', async () => {
   assert.ok(r.data.data.users.every((u) => u.pass === undefined));
 });
 
+await step('nobody can change their own password without the current one', async () => {
+  const r = await crew('POST', 'save', { ops: [{ t: 'users', id: ids.crewUser, set: {}, password: 'takeover123' }] });
+  assert.equal(r.status, 403);
+  const bad = await crew('POST', 'password', { current: 'wrong-one', password: 'takeover123' });
+  assert.equal(bad.status, 403);
+});
+
+await step('editing a teammate’s phone keeps them signed in', async () => {
+  await owner('POST', 'save', { ops: [{ t: 'users', id: ids.crewUser, set: { phone: '555-0199', role: 'crew' } }] });
+  const r = await crew('GET', 'sync?since=0');
+  assert.equal(r.status, 200);
+});
+
+await step('saving your details with no color works', async () => {
+  const me = (await owner('GET', 'me')).data.me;
+  const r = await owner('POST', 'save', { ops: [{ t: 'users', id: me.id, set: { name: me.name, phone: '', color: null } }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+});
+
+await step('one odd field doesn’t stop an import', async () => {
+  const r = await owner('POST', 'import', { t: 'jobs', rows: [
+    { id: 'cp-job-odd', client_id: 'cp-cli-1', status: 'done', tax: 99, items: [], people: [] },
+    { id: 'cp-job-ok', client_id: 'cp-cli-1', status: 'scheduled', tax: 5, items: [], people: [] },
+  ] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.imported, 2);
+});
+
+await step('importing again keeps deletions and paid invoices', async () => {
+  const inv = { id: 'cp-inv-1', no: 'INV-9', client_id: 'cp-cli-1', items: [{ d: 'x', q: 1, p: 500 }], tax: 0, issued: '2030-01-01', status: 'unpaid' };
+  await owner('POST', 'import', { t: 'invoices', rows: [inv] });
+  await owner('POST', 'save', { ops: [{ t: 'invoices', id: 'cp-inv-1', set: { status: 'paid', paid: '2030-01-02' } }, { t: 'jobs', id: 'cp-job-ok', del: true }] });
+  await owner('POST', 'import', { t: 'invoices', rows: [inv] });
+  await owner('POST', 'import', { t: 'jobs', rows: [{ id: 'cp-job-ok', client_id: 'cp-cli-1', status: 'scheduled', items: [], people: [] }] });
+  const s = await owner('GET', 'sync?since=0');
+  assert.equal(s.data.data.invoices.find((i) => i.id === 'cp-inv-1').status, 'paid');
+  assert.equal(s.data.data.jobs.some((j) => j.id === 'cp-job-ok'), false);
+});
+
 await step('turning a person off signs them out', async () => {
   await owner('POST', 'save', { ops: [{ t: 'users', id: ids.crewUser, set: { active: false } }] });
   const r = await crew('GET', 'sync?since=0');

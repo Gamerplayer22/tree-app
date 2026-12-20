@@ -87,20 +87,22 @@ export async function sessionUser(env, req) {
   if (!row || row.expires < now || !row.active || row.deleted) return null;
   if (row.expires - now < (SESSION_DAYS - 1) * DAY) {
     await env.DB.prepare('UPDATE sessions SET expires = ? WHERE id = ?').bind(now + SESSION_DAYS * DAY, sid).run();
+    row.refresh = token; // the cookie gets a fresh 30 days too
   }
   row.sid = sid;
   return row;
 }
 
-// Login throttle: 8 wrong tries for a username (or from one address) locks it for 15 minutes.
-const LIMIT = 8;
+// Login throttle: 8 wrong tries for one username, or 40 from one address (a whole
+// crew can share the shop wifi), lock it for 15 minutes.
 const WINDOW = 15 * 60 * 1000;
+const limitFor = (k) => (k.startsWith('ip:') ? 40 : 8);
 
 export async function throttled(env, keys) {
   const now = Date.now();
   for (const k of keys) {
     const row = await env.DB.prepare('SELECT n, until FROM throttle WHERE k = ?').bind(k).first();
-    if (row && row.until > now && row.n >= LIMIT) return Math.ceil((row.until - now) / 60000);
+    if (row && row.until > now && row.n >= limitFor(k)) return Math.ceil((row.until - now) / 60000);
   }
   return 0;
 }

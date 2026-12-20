@@ -170,8 +170,9 @@ export function convert({ company, data }, { services, people, me }) {
   }
 
   // open estimates and new requests become jobs at the start of the line
+  const turnedIntoJobs = new Set(live(data.jobs).map((j) => j.quoteId).filter(Boolean));
   for (const q of live(data.quotes)) {
-    if (!['draft', 'sent', 'viewed', 'approved'].includes(q.status)) continue;
+    if (!['draft', 'sent', 'viewed', 'approved'].includes(q.status) || turnedIntoJobs.has(q.id)) continue;
     if (!clientIds.has(q.clientId)) { skip('estimates without a client'); continue; }
     const items = lines(q.lines);
     const words = (q.lines || []).map((l) => `${text(l.name)} ${text(l.description)}`).join(' ');

@@ -113,6 +113,7 @@ function jobSheet(id, prefill = {}) {
   s.on = {
     'edit-job': (el) => {
       s.draft = draftFrom(job());
+      s.base = draftFrom(job());
       s.editing = true;
       s.focus = el.dataset.focus || '';
       s.update();
@@ -488,6 +489,41 @@ async function saveDraft(s) {
     document.getElementById('jf-client')?.focus();
     return;
   }
+  const set = fieldsOf(d);
+  const before = s.id ? db.jobs.get(s.id) : null;
+  let status = d.status;
+  // Giving a request a day means it was approved: it moves to Scheduled
+  // (unless the stage was changed by hand in this same edit).
+  if (d.date && ['request', 'estimate'].includes(status) && (!before || (!before.date && before.status === status))) status = 'scheduled';
+  set.status = status;
+  if (status === 'done' && !before?.done) set.done = today();
+
+  const ops = [];
+  const firstId = s.id || uid();
+  if (s.id) {
+    // Send only what was changed in this edit, so a crew's "Mark done" or note made
+    // meanwhile isn't overwritten with the old values.
+    const base = { ...fieldsOf(s.base), status: s.base.status };
+    for (const k of Object.keys(set)) if (JSON.stringify(set[k]) === JSON.stringify(base[k]) && k !== 'done') delete set[k];
+    if (Object.keys(set).length) ops.push({ t: 'jobs', id: s.id, set });
+  } else {
+    ops.push({ t: 'jobs', id: firstId, new: true, set });
+  }
+  if (s.repeat.every && d.date) {
+    for (let i = 1; i < s.repeat.times; i++) {
+      ops.push({ t: 'jobs', id: uid(), new: true, set: { ...set, date: addDays(d.date, 7 * s.repeat.every * i), status: 'scheduled' } });
+    }
+  }
+  if (ops.length) await save(ops);
+  toast(ops.length > 1 ? `Saved ${ops.length} visits.` : !ops.length ? 'Nothing changed.' : s.id ? 'Job saved.' : 'Job added.');
+  s.id = firstId;
+  s.editing = false;
+  s.repeat.every = 0;
+  s.update();
+  sheetTop();
+}
+
+function fieldsOf(d) {
   const set = {
     client_id: d.client_id,
     place_id: d.place_id || null,
@@ -503,29 +539,7 @@ async function saveDraft(s) {
     set.items = d.items.filter((it) => it.d.trim() || it.p);
     set.tax = Number(d.tax) || 0;
   }
-  const before = s.id ? db.jobs.get(s.id) : null;
-  let status = d.status;
-  // Giving a request a day means it was approved: it moves to Scheduled
-  // (unless the stage was changed by hand in this same edit).
-  if (d.date && ['request', 'estimate'].includes(status) && (!before || (!before.date && before.status === status))) status = 'scheduled';
-  set.status = status;
-  if (status === 'done' && !before?.done) set.done = today();
-
-  const ops = [];
-  const firstId = s.id || uid();
-  ops.push(s.id ? { t: 'jobs', id: s.id, set } : { t: 'jobs', id: firstId, new: true, set });
-  if (s.repeat.every && d.date) {
-    for (let i = 1; i < s.repeat.times; i++) {
-      ops.push({ t: 'jobs', id: uid(), new: true, set: { ...set, date: addDays(d.date, 7 * s.repeat.every * i), status: 'scheduled' } });
-    }
-  }
-  await save(ops);
-  toast(ops.length > 1 ? `Saved ${ops.length} visits.` : s.id ? 'Job saved.' : 'Job added.');
-  s.id = firstId;
-  s.editing = false;
-  s.repeat.every = 0;
-  s.update();
-  sheetTop();
+  return set;
 }
 
 async function printEstimate(jobId) {

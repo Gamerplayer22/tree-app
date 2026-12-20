@@ -64,8 +64,10 @@ The app runs on Cloudflare Workers with a D1 database (the free plan is enough f
 1. Sign in: `npx wrangler login`
 2. Create the database: `npx wrangler d1 create tree-app`. Paste the `database_id` it prints into `wrangler.jsonc`.
 3. Create the tables: `npm run db:remote`
-4. Protect the first setup with a code only you know: `npx wrangler secret put SETUP_KEY`
+4. Pick a setup code only you know: `npx wrangler secret put SETUP_KEY`. Online, the app refuses to be set up without one, so nobody else can claim the owner account first.
 5. Publish: `npm run deploy`. Open the address it prints and set up the company (it asks for the setup code).
+
+Passwords are protected with strong hashing, which takes more computer time than the free Workers plan allows per request. If signing in fails online, switch to the Workers Paid plan ($5 a month).
 
 Run `npm run deploy` again to publish changes. Run `npm run db:remote` when a new file appears in `migrations/`.
 

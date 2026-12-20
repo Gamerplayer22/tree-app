@@ -47,13 +47,21 @@ async function api(req, env, url) {
   if (path === 'setup' && post) return setup(req, env, body);
 
   const user = await sessionUser(env, req);
-  if (path === 'me') {
-    if (user) return json({ me: meShape(user) });
+  if (!user && path === 'me') {
     const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first('n');
     const company = await env.DB.prepare("SELECT v FROM settings WHERE k = 'company'").first('v');
-    return json({ me: null, setup: count === 0, needsKey: Boolean(env.SETUP_KEY), company: company ? JSON.parse(company) : '' });
+    return json({ me: null, setup: count === 0, needsKey: Boolean(env.SETUP_KEY) || !isLocal(url), company: company ? JSON.parse(company) : '' });
   }
   if (!user) return json({ error: 'Please sign in again.' }, 401);
+  const res = await signedIn(req, env, url, path, post, body, user);
+  if (user.refresh && path !== 'logout') res.headers.append('set-cookie', sessionCookie(req, user.refresh));
+  return res;
+}
+
+const isLocal = (url) => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname);
+
+async function signedIn(req, env, url, path, post, body, user) {
+  if (path === 'me') return json({ me: meShape(user) });
 
   if (post) {
     switch (path) {
@@ -99,6 +107,8 @@ async function login(req, env, body) {
 async function setup(req, env, body) {
   const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first('n');
   if (count > 0) return json({ error: 'This app is already set up. Sign in instead.' }, 409);
+  // Online, the first person to set up becomes the owner, so a setup code is required there.
+  if (!env.SETUP_KEY && !isLocal(new URL(req.url))) return json({ error: 'Add a setup code first: run “npx wrangler secret put SETUP_KEY”, then try again (see the README).' }, 403);
   if (env.SETUP_KEY && body?.key !== env.SETUP_KEY) return json({ error: 'That setup code is wrong.' }, 403);
   const company = rules.str(100)(body?.company);
   const name = rules.str(80)(body?.name);

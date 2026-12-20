@@ -367,6 +367,17 @@ async function readImport(file) {
 }
 
 async function runImport() {
+  imp.error = '';
+  try {
+    await importAll();
+  } catch (err) {
+    imp.error = `The import stopped: ${err.message} What came over so far is kept; importing the same file again finishes it.`;
+    imp.running = '';
+    changed();
+  }
+}
+
+async function importAll() {
   const { convert } = await import('./importer.js');
   const out = convert(imp.plan, { services: services(), people: imp.people, me: me() });
   const order = [['users', 'people'], ['crews', 'crews'], ['clients', 'clients'], ['places', 'addresses'], ['jobs', 'jobs'], ['invoices', 'invoices'], ['times', 'clocked shifts']];
@@ -422,6 +433,7 @@ function dataTab() {
         <button class="btn primary" type="button" data-act="run-import"${raw(imp.running ? ' disabled' : '')}>${ic('upload', 18)}<span>Import everything</span></button>
       </div>
       ${imp.running ? html`<p class="progress" role="status">${imp.running}</p>` : ''}
+      ${imp.error ? html`<p class="form-error" role="alert">${imp.error}</p>` : ''}
     </div>`;
   }
   const done = imp.done;
@@ -439,7 +451,7 @@ function dataTab() {
         <li>Choose that file here. You’ll see what will come over before anything changes.</li>
       </ol>
       ${p ? '' : html`<label class="btn file-btn">${ic('upload', 18)}<span>Choose the backup file</span><input type="file" accept=".json,application/json" data-change="cp-file"></label>`}
-      ${imp.error ? html`<p class="form-error" role="alert">${imp.error}</p>` : ''}
+      ${imp.error && !p ? html`<p class="form-error" role="alert">${imp.error}</p>` : ''}
       ${preview}`}
   </section>
   <section class="panel narrow">

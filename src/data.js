@@ -41,10 +41,10 @@ const int = (min, max, optional = false) => (v) => {
   const n = num(min, max, optional)(v);
   return n == null ? n : Math.round(n);
 };
-const oneOf = (...values) => (v) => {
+const oneOf = (...values) => Object.assign((v) => {
   if (!values.includes(v)) throw new Bad(`Pick one of: ${values.join(', ')}.`);
   return v;
-};
+}, { fallback: values[0] });
 const id = (optional = false) => (v) => {
   if (v == null || v === '') {
     if (optional) return null;
@@ -64,8 +64,10 @@ const pattern = (re, message, optional = true) => (v) => {
 };
 const date = (optional = true) => pattern(/^\d{4}-\d{2}-\d{2}$/, 'Use a real date.', optional);
 const time = pattern(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 08:30.');
-const color = (optional = true) => pattern(/^#[0-9a-fA-F]{6}$/, 'Pick a color.', optional);
-const bool = (v) => (v ? 1 : 0);
+// Colors are stored as '' when not set (the columns don't allow NULL).
+const color = (optional = true) => (v) => pattern(/^#[0-9a-fA-F]{6}$/, 'Pick a color.', optional)(v) ?? '';
+const bool = (v) => (v === false || v === 0 || v === '0' ? 0 : 1);
+const has = (obj, key) => typeof key === 'string' && Object.hasOwn(obj, key);
 const ids = (v) => {
   const list = Array.isArray(v) ? v : [];
   if (list.length > 60) throw new Bad('Too many selected.');
@@ -129,7 +131,7 @@ function cleanFields(t, set) {
   const rules = RULES[t];
   const out = {};
   for (const [key, value] of Object.entries(set || {})) {
-    if (!rules[key]) continue;
+    if (!has(rules, key)) continue;
     out[key] = rules[key](value);
   }
   return out;
@@ -245,14 +247,14 @@ export async function save(env, user, ops) {
     if (t === 'settings') {
       if (user.role !== 'owner') throw new Bad('Only the owner can change company settings.', 403);
       for (const [k, v] of Object.entries(op.set || {})) {
-        if (!SETTINGS[k]) continue;
+        if (!has(SETTINGS, k)) continue;
         stmts.push(db.prepare(`INSERT INTO settings (k, v, rev) VALUES (?, ?, ${REV}) ON CONFLICT(k) DO UPDATE SET v = excluded.v, rev = excluded.rev`)
           .bind(k, JSON.stringify(SETTINGS[k](v))));
       }
       settingsTouched = true;
       continue;
     }
-    if (!RULES[t]) throw new Bad('Unknown kind of record.');
+    if (!has(RULES, t)) throw new Bad('Unknown kind of record.');
     const rowId = op.id ? id()(op.id) : randomId();
     const existing = op.new ? null : await db.prepare(`SELECT * FROM ${t} WHERE id = ? AND deleted = 0`).bind(rowId).first();
     if (!op.new && !existing) throw new Bad('That was changed or removed by someone else. Refresh and try again.', 409);
@@ -275,11 +277,15 @@ export async function save(env, user, ops) {
     }
     if (t === 'users') {
       if (op.password != null) {
+        // Your own password changes only through /api/password, which asks for the current one.
+        if (user.role !== 'owner' || rowId === user.id) throw new Bad('Change your password in Settings → Your account.', 403);
         const problem = passwordProblem(op.password);
         if (problem) throw new Bad(problem);
         set.pass = await hashPassword(op.password);
       }
-      if (set.active === 0 || set.role) stmts.push(db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(rowId));
+      const turnedOff = set.active === 0 && existing?.active;
+      const newRole = set.role && existing && set.role !== existing.role;
+      if (turnedOff || newRole) stmts.push(db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(rowId));
     }
 
     if (op.new) {
@@ -376,6 +382,12 @@ export async function clock(env, user, body) {
   return readBack(db, user, { times: new Set([rowId]) });
 }
 
+// A value that passes its rule, else the rule's empty value, so one odd field never stops an import.
+function safe(rule, v) {
+  try { return rule(v); } catch { /* fall through */ }
+  try { return rule(undefined); } catch { return rule.fallback; }
+}
+
 // ---- import (owner): many rows at once, keeping their ids so a second import updates instead of duplicating
 const IMPORT_EXTRA = { jobs: { no: str(40), created: int(0, 1e14) }, invoices: { no: str(40) }, clients: { created: int(0, 1e14) } };
 
@@ -386,7 +398,7 @@ export async function importRows(env, user, body) {
   const list = body?.rows;
   if (!Array.isArray(list) || list.length > 1000) throw new Bad('Send at most 1000 rows at a time.');
   if (t === 'settings') return save(env, user, [{ t: 'settings', set: list[0] || {} }]);
-  if (!RULES[t]) throw new Bad('Unknown kind of record.');
+  if (!has(RULES, t)) throw new Bad('Unknown kind of record.');
 
   const rules = { ...RULES[t], ...(IMPORT_EXTRA[t] || {}) };
   const cols = Object.keys(rules);
@@ -401,10 +413,7 @@ export async function importRows(env, user, body) {
   for (const raw of list) {
     try {
       const row = { id: id()(raw.id) };
-      for (const c of cols) {
-        if (raw[c] === undefined) continue;
-        try { row[c] = rules[c](raw[c]); } catch { /* keep the default for a bad field */ }
-      }
+      for (const c of cols) row[c] = safe(rules[c], raw[c]);
       for (const key of REQUIRED[t]) if (row[key] == null || row[key] === '') throw new Error('missing');
       if (t === 'jobs' || t === 'invoices') {
         row.total = lineTotal(row.items || '[]', row.tax || 0);
@@ -426,6 +435,10 @@ export async function importRows(env, user, body) {
 
   const allCols = ['id', ...cols, ...(t === 'jobs' || t === 'invoices' ? ['total'] : [])];
   const update = allCols.filter((c) => c !== 'id' && !(t === 'users' && c === 'active'));
+  // A paid invoice stays paid when an older backup is imported again.
+  const sticky = (c) => (t === 'invoices' && ['status', 'paid', 'paid_how'].includes(c)
+    ? `${c} = CASE WHEN invoices.status = 'paid' THEN invoices.${c} ELSE excluded.${c} END`
+    : `${c} = excluded.${c}`);
   const stmts = [db.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'")];
   // json_each lets one statement insert hundreds of rows; values already passed the rules above.
   const chunk = 250;
@@ -435,7 +448,7 @@ export async function importRows(env, user, body) {
     stmts.push(db.prepare(
       `INSERT INTO ${t} (${present.join(', ')}, rev, deleted)
        SELECT ${present.map((c) => `json_extract(value, '$.${c}')`).join(', ')}, ${REV}, 0 FROM json_each(?) WHERE true
-       ON CONFLICT(id) DO UPDATE SET ${update.filter((c) => present.includes(c)).map((c) => `${c} = excluded.${c}`).join(', ')}, rev = excluded.rev, deleted = 0`
+       ON CONFLICT(id) DO UPDATE SET ${update.filter((c) => present.includes(c)).map(sticky).join(', ')}, rev = excluded.rev`
     ).bind(JSON.stringify(part)));
   }
   if (maxNo) stmts.push(db.prepare(`UPDATE meta SET v = MAX(v, ?) WHERE k = '${t === 'jobs' ? 'job_no' : 'inv_no'}'`).bind(maxNo));
