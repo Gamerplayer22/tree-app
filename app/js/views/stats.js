@@ -1,0 +1,252 @@
+// Stats (owner and supervisors): money, work done, and everyone's hours.
+import {
+  html, raw, today, addDays, addMonths, parseDay, iso, fmtDay, money, fmtHours, pad, fmtClock, plural,
+} from '../util.js';
+import { db, save, services, team, clientName, changed, userName, isOffice } from '../store.js';
+import { ic, openSheet, closeSheet, busy, toast, confirmBox, empty, avatar } from '../ui.js';
+
+const ui = { period: 'month', tab: 'money', person: '' };
+const PERIODS = [['month', 'This month'], ['last', 'Last month'], ['year', 'This year'], ['12m', 'Last 12 months']];
+
+function range() {
+  const t = parseDay(today());
+  const first = iso(new Date(t.getFullYear(), t.getMonth(), 1));
+  switch (ui.period) {
+    case 'last': return [addMonths(first, -1), first];
+    case 'year': return [`${t.getFullYear()}-01-01`, `${t.getFullYear() + 1}-01-01`];
+    case '12m': return [addMonths(first, -11), addMonths(first, 1)];
+    default: return [first, addMonths(first, 1)];
+  }
+}
+const inRange = (day, [a, b]) => day && day >= a && day < b;
+
+export default {
+  title: () => 'Stats',
+  enter: (p) => {
+    if (p.q.tab) ui.tab = p.q.tab;
+  },
+  render: () => {
+    if (!isOffice()) return empty('Stats are for the office.');
+    const r = range();
+    return html`<div class="stats">
+      <div class="stats-bar">
+        <div class="seg" role="tablist" aria-label="Stats">
+          ${[['money', 'Money'], ['work', 'Work'], ['hours', 'Hours']].map(([k, l]) => html`<button type="button" role="tab" data-act="tab" data-v="${k}" aria-selected="${ui.tab === k}" aria-pressed="${ui.tab === k}">${l}</button>`)}
+        </div>
+        <div class="chips" role="group" aria-label="Period">
+          ${PERIODS.map(([k, l]) => html`<button type="button" class="chip" data-act="period" data-v="${k}" aria-pressed="${ui.period === k}">${l}</button>`)}
+        </div>
+        <span class="muted small">${fmtDay(r[0], { month: 'short', day: 'numeric', year: 'numeric' })} – ${fmtDay(addDays(r[1], -1), { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+      </div>
+      ${ui.tab === 'money' ? moneyTab(r) : ui.tab === 'work' ? workTab(r) : hoursTab(r)}
+    </div>`;
+  },
+  on: {
+    tab: (el) => {
+      ui.tab = el.dataset.v;
+      changed();
+    },
+    period: (el) => {
+      ui.period = el.dataset.v;
+      changed();
+    },
+    person: (el) => {
+      ui.person = ui.person === el.dataset.id ? '' : el.dataset.id;
+      changed();
+    },
+    'edit-time': (el) => openSheet(timeSheet(el.dataset.id)),
+    'add-time': () => openSheet(timeSheet(null, ui.person)),
+  },
+};
+
+// ---- pieces ----
+const tile = (label, value, note = '') => html`<div class="tile"><span class="tile-k">${label}</span><b class="tile-v">${value}</b>${note ? html`<span class="muted small">${note}</span>` : ''}</div>`;
+
+// Horizontal bars, each labeled with its name and value (no legend needed).
+function hbars(rows, fmt) {
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  if (!rows.length) return html`<p class="muted">Nothing in this period.</p>`;
+  return html`<ul class="hbars">${rows.map((r) => html`<li>
+    <span class="hb-name">${r.color ? html`<i class="dot" style="--c:${r.color}"></i>` : ''}${r.name}</span>
+    <span class="hb-track"><span class="hb-bar" style="width:${Math.max(1, (r.value / max) * 100).toFixed(1)}%;--c:${r.color || 'var(--brand)'}"></span></span>
+    <span class="hb-val">${fmt(r.value)}</span>
+  </li>`)}</ul>`;
+}
+
+// Columns over time: one series, so no legend; the biggest and latest are labeled, all have hover text.
+function columns(cols, fmt) {
+  const max = Math.max(1, ...cols.map((c) => c.value));
+  const top = cols.reduce((best, c, i) => (c.value > (cols[best]?.value ?? -1) ? i : best), 0);
+  return html`<div class="cols" role="img" aria-label="${cols.map((c) => `${c.label}: ${fmt(c.value)}`).join(', ')}">
+    ${cols.map((c, i) => html`<div class="col" tabindex="0" data-tip="${c.label}: ${fmt(c.value)}">
+      <span class="col-val ${i === top || i === cols.length - 1 ? 'show' : ''}">${c.value ? fmt(c.value) : ''}</span>
+      <span class="col-bar" style="height:${((c.value / max) * 100).toFixed(1)}%"></span>
+      <span class="col-label">${c.short}</span>
+    </div>`)}
+  </div>`;
+}
+
+function monthsBack(n) {
+  const t = parseDay(today());
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date(t.getFullYear(), t.getMonth() - (n - 1 - i), 1);
+    return { start: iso(d), end: iso(new Date(d.getFullYear(), d.getMonth() + 1, 1)), short: d.toLocaleDateString('en-US', { month: 'short' }), label: d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) };
+  });
+}
+
+// ---- money ----
+function moneyTab(r) {
+  const invs = [...db.invoices.values()].filter((i) => i.status !== 'void');
+  const issued = invs.filter((i) => inRange(i.issued, r));
+  const invoiced = issued.reduce((s, i) => s + i.total, 0);
+  const collected = invs.filter((i) => i.status === 'paid' && inRange(i.paid, r)).reduce((s, i) => s + i.total, 0);
+  const unpaid = invs.filter((i) => i.status === 'unpaid');
+  const unpaidSum = unpaid.reduce((s, i) => s + i.total, 0);
+  const late = unpaid.filter((i) => i.due && i.due < today());
+
+  const bySvc = new Map();
+  const byClient = new Map();
+  for (const i of issued) {
+    const svc = db.jobs.get(i.job_id)?.service_id || '';
+    bySvc.set(svc, (bySvc.get(svc) || 0) + i.total);
+    const c = byClient.get(i.client_id) || { value: 0, n: 0 };
+    c.value += i.total;
+    c.n += 1;
+    byClient.set(i.client_id, c);
+  }
+  const svcRows = services().map((s) => ({ name: s.name, color: s.color, value: bySvc.get(s.id) || 0 })).filter((x) => x.value);
+  const other = [...bySvc.entries()].filter(([id]) => !db.services.get(id)).reduce((s, [, v]) => s + v, 0);
+  if (other) svcRows.push({ name: 'Other', color: '#8a938e', value: other });
+  const months = monthsBack(12).map((m) => ({ ...m, value: invs.filter((i) => i.issued >= m.start && i.issued < m.end).reduce((s, i) => s + i.total, 0) }));
+  const topClients = [...byClient.entries()].sort((a, b) => b[1].value - a[1].value).slice(0, 8);
+
+  return html`<div class="tiles">
+      ${tile('Invoiced', money(invoiced), plural(issued.length, 'invoice'))}
+      ${tile('Collected', money(collected))}
+      ${tile('Unpaid now', money(unpaidSum), late.length ? `${late.length} overdue` : plural(unpaid.length, 'invoice'))}
+      ${tile('Average invoice', issued.length ? money(Math.round(invoiced / issued.length)) : '—')}
+    </div>
+    <div class="stat-grid">
+      <section class="panel"><header class="panel-head"><h2>Invoiced by month</h2><span class="muted small">Last 12 months</span></header>${columns(months, money)}</section>
+      <section class="panel"><header class="panel-head"><h2>By service</h2></header>${hbars(svcRows.sort((a, b) => b.value - a.value), money)}</section>
+      <section class="panel"><header class="panel-head"><h2>Top clients</h2></header>
+        ${topClients.length ? html`<table class="table"><thead><tr><th>Client</th><th class="num">Invoices</th><th class="num">Invoiced</th></tr></thead>
+          <tbody>${topClients.map(([id, c]) => html`<tr><td><a href="#/clients/${id}">${clientName(id)}</a></td><td class="num">${c.n}</td><td class="num">${money(c.value)}</td></tr>`)}</tbody></table>`
+          : html`<p class="muted">Nothing in this period.</p>`}
+      </section>
+    </div>`;
+}
+
+// ---- work ----
+function workTab(r) {
+  const jobs = [...db.jobs.values()];
+  const done = jobs.filter((j) => j.status === 'done' && inRange(j.done, r));
+  const created = jobs.filter((j) => j.created && inRange(iso(new Date(j.created)), r));
+  const sent = jobs.filter((j) => inRange(j.est_sent, r));
+  const waiting = jobs.filter((j) => j.status === 'scheduled' && !j.date);
+  const bySvc = services().map((s) => ({ name: s.name, color: s.color, value: done.filter((j) => j.service_id === s.id).length })).filter((x) => x.value);
+  const otherDone = done.filter((j) => !db.services.get(j.service_id)).length;
+  if (otherDone) bySvc.push({ name: 'Other', color: '#8a938e', value: otherDone });
+  const months = monthsBack(12).map((m) => ({ ...m, value: jobs.filter((j) => j.status === 'done' && j.done >= m.start && j.done < m.end).length }));
+  const n = (v) => String(v);
+  return html`<div class="tiles">
+      ${tile('Jobs done', done.length)}
+      ${tile('New requests', created.length)}
+      ${tile('Estimates sent', sent.length)}
+      ${tile('Waiting for a day', waiting.length)}
+    </div>
+    <div class="stat-grid">
+      <section class="panel"><header class="panel-head"><h2>Jobs done by month</h2><span class="muted small">Last 12 months</span></header>${columns(months, n)}</section>
+      <section class="panel"><header class="panel-head"><h2>Jobs done by service</h2></header>${hbars(bySvc.sort((a, b) => b.value - a.value), n)}</section>
+    </div>`;
+}
+
+// ---- hours ----
+function hoursTab(r) {
+  const from = parseDay(r[0]).getTime();
+  const to = parseDay(r[1]).getTime();
+  const entries = [...db.times.values()].filter((t) => t.start >= from && t.start < to).sort((a, b) => b.start - a.start);
+  const per = new Map();
+  for (const t of entries) {
+    const p = per.get(t.user_id) || { ms: 0, days: new Set(), open: false };
+    p.ms += (t.end || Date.now()) - t.start;
+    p.days.add(iso(new Date(t.start)));
+    if (!t.end) p.open = true;
+    per.set(t.user_id, p);
+  }
+  const rows = [...per.entries()].sort((a, b) => b[1].ms - a[1].ms);
+  const list = ui.person ? entries.filter((t) => t.user_id === ui.person) : entries;
+  const total = rows.reduce((s, [, p]) => s + p.ms, 0);
+  return html`<div class="tiles">
+      ${tile('Hours worked', fmtHours(total), plural(rows.length, 'person', 'people'))}
+      ${tile('Shifts', entries.length)}
+      ${tile('On the clock now', [...db.times.values()].filter((t) => !t.end).length)}
+    </div>
+    <div class="stat-grid">
+      <section class="panel"><header class="panel-head"><h2>By person</h2><span class="muted small">Pick someone to see their shifts</span></header>
+        ${rows.length ? html`<table class="table"><thead><tr><th>Name</th><th class="num">Days</th><th class="num">Hours</th></tr></thead><tbody>
+          ${rows.map(([id, p]) => html`<tr class="${ui.person === id ? 'is-sel' : ''}"><td><button type="button" class="link name-chip" data-act="person" data-id="${id}" aria-pressed="${ui.person === id}">${avatar(id, 22)} ${userName(id)}</button>${p.open ? html` <span class="muted small">· on the clock</span>` : ''}</td>
+            <td class="num">${p.days.size}</td><td class="num"><b>${fmtHours(p.ms)}</b></td></tr>`)}
+        </tbody></table>` : html`<p class="muted">No hours in this period.</p>`}
+      </section>
+      <section class="panel"><header class="panel-head"><h2>${ui.person ? `${userName(ui.person)}’s shifts` : 'All shifts'}</h2>
+        <button type="button" class="btn sm" data-act="add-time">${ic('plus', 16)}<span>Add time</span></button></header>
+        ${list.length ? html`<table class="table"><thead><tr><th>Day</th>${ui.person ? '' : html`<th>Who</th>`}<th>In – out</th><th class="num">Hours</th><th></th></tr></thead><tbody>
+          ${list.slice(0, 200).map((t) => html`<tr><td>${fmtDay(iso(new Date(t.start)))}</td>${ui.person ? '' : html`<td>${userName(t.user_id)}</td>`}
+            <td>${fmtClock(t.start)} – ${t.end ? fmtClock(t.end) : html`<span class="state state-in_progress">now</span>`}</td>
+            <td class="num">${fmtHours((t.end || Date.now()) - t.start)}</td>
+            <td class="num"><button type="button" class="icon-btn" data-act="edit-time" data-id="${t.id}" aria-label="Fix this shift">${ic('edit', 16)}</button></td></tr>`)}
+        </tbody></table>` : html`<p class="muted">No shifts.</p>`}
+      </section>
+    </div>`;
+}
+
+// Fix a shift (forgot to clock out) or add one by hand.
+function timeSheet(id, personId = '') {
+  const t = id ? db.times.get(id) : null;
+  const hm = (ms) => {
+    const d = new Date(ms);
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  };
+  const d = {
+    user_id: t?.user_id || personId || team()[0]?.id || '',
+    day: t ? iso(new Date(t.start)) : today(),
+    start: t ? hm(t.start) : '07:00',
+    end: t?.end ? hm(t.end) : t ? '' : '15:30',
+    note: t?.note || '',
+  };
+  const s = { title: () => (t ? 'Fix a shift' : 'Add time') };
+  s.render = () => html`<form class="form" data-form="noop">
+    <label class="field"><span>Who</span><select name="user_id" data-in="f"${raw(t ? ' disabled' : '')}>${team().map((u) => html`<option value="${u.id}"${raw(u.id === d.user_id ? ' selected' : '')}>${u.name}</option>`)}</select></label>
+    <div class="grid3">
+      <label class="field"><span>Day</span><input type="date" name="day" value="${d.day}" data-in="f"></label>
+      <label class="field"><span>In</span><input type="time" name="start" value="${d.start}" data-in="f"></label>
+      <label class="field"><span>Out</span><input type="time" name="end" value="${d.end}" data-in="f"></label>
+    </div>
+    <label class="field"><span>Note</span><input name="note" value="${d.note}" maxlength="500" data-in="f"></label>
+    ${t && !t.end ? html`<p class="muted small">Leave “Out” empty to keep the clock running.</p>` : ''}
+  </form>`;
+  s.foot = () => html`${t ? html`<button class="btn ghost danger" type="button" data-act="delete">${ic('trash', 18)}<span>Delete</span></button>` : ''}
+    <button class="btn" type="button" data-act="close-sheet">Cancel</button>
+    <button class="btn primary" type="button" data-act="save">Save</button>`;
+  s.input = { f: (el) => { d[el.name] = el.value; } };
+  s.on = {
+    save: (el) => busy(el, async () => {
+      const start = new Date(`${d.day}T${d.start || '00:00'}`).getTime();
+      let end = d.end ? new Date(`${d.day}T${d.end}`).getTime() : null;
+      if (end != null && end <= start) end += 864e5;
+      if (!Number.isFinite(start)) throw new Error('Pick a day and a start time.');
+      await save(t ? { t: 'times', id, set: { start, end, note: d.note } } : { t: 'times', new: true, set: { user_id: d.user_id, start, end, note: d.note } });
+      closeSheet();
+      toast('Shift saved.');
+    }),
+    delete: async (el) => {
+      if (!(await confirmBox('Delete this shift?', { yes: 'Delete', danger: true }))) return;
+      await busy(el, async () => {
+        await save({ t: 'times', id, del: true });
+        closeSheet();
+      });
+    },
+  };
+  return s;
+}

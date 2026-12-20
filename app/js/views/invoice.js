@@ -1,0 +1,233 @@
+// Invoices and estimates: create, edit, take payment, and print (or save as PDF).
+import {
+  docNo,
+  html, raw, uid, today, addDays, fmtDate, money2, totals, toCents, centsInput, placeFull,
+} from '../util.js';
+import { db, state, save, placeOfJob, firstPlace } from '../store.js';
+import { openSheet, closeSheet, busy, toast, confirmBox, ic, empty } from '../ui.js';
+import { payState, payLabel } from './job.js';
+
+const METHODS = ['Cash', 'Check', 'Card', 'Bank transfer', 'Other'];
+
+export async function createInvoice(job) {
+  if (!job) return;
+  const id = uid();
+  const days = Number(state.settings.due_days);
+  await save({
+    t: 'invoices', id, new: true,
+    set: {
+      job_id: job.id, client_id: job.client_id, items: job.items || [], tax: job.tax ?? (Number(state.settings.tax) || 0),
+      issued: today(), due: days ? addDays(today(), days) : null, status: 'unpaid',
+    },
+  });
+  toast((job.items || []).length ? 'Invoice created.' : 'Invoice created. Add what the work cost.');
+  openInvoice(id, !(job.items || []).length);
+}
+
+export function openInvoice(id, edit = false) {
+  openSheet(invoiceSheet(id, edit));
+}
+
+function invoiceSheet(id, startEditing) {
+  const s = { wide: true, editing: startEditing, paying: false, d: null, pay: { how: 'Check', date: today() } };
+  const inv = () => db.invoices.get(id);
+  const startEdit = () => {
+    const i = inv();
+    s.d = { items: i.items.map((it) => ({ ...it })), tax: i.tax, issued: i.issued, due: i.due || '', notes: i.notes || '' };
+    s.editing = true;
+  };
+  if (startEditing) startEdit();
+
+  s.title = () => (inv() ? `Invoice ${docNo(inv().no)}` : 'Invoice');
+  s.headExtra = () => (inv() ? html`<span class="pay pay-${payState(inv())}">${payLabel(inv())}</span>` : '');
+  s.render = () => {
+    const i = inv();
+    if (!i) return empty('This invoice was removed.');
+    if (s.editing) return editForm(s);
+    return html`${s.paying ? payForm(s) : ''}<div class="paper">${doc('invoice', i)}</div>`;
+  };
+  s.foot = () => {
+    const i = inv();
+    if (!i) return '';
+    if (s.editing) return html`<button class="btn" type="button" data-act="cancel">Cancel</button><button class="btn primary" type="button" data-act="save">Save invoice</button>`;
+    if (s.paying) return '';
+    return html`<button class="btn ghost danger" type="button" data-act="delete">${ic('trash', 18)}<span>Delete</span></button>
+      <button class="btn" type="button" data-act="edit">${ic('edit', 18)}<span>Edit</span></button>
+      ${i.status === 'paid' ? html`<button class="btn" type="button" data-act="unpay">Mark unpaid</button>` : html`<button class="btn" type="button" data-act="pay">${ic('cash', 18)}<span>Mark paid</span></button>`}
+      <button class="btn primary" type="button" data-act="print">${ic('print', 18)}<span>Print</span></button>`;
+  };
+  s.on = {
+    print: () => printDoc('invoice', id),
+    edit: () => {
+      startEdit();
+      s.update();
+    },
+    cancel: () => {
+      s.editing = false;
+      s.update();
+    },
+    'add-item': () => {
+      s.d.items.push({ d: '', q: 1, p: 0 });
+      s.update();
+      requestAnimationFrame(() => document.getElementById(`inv-d-${s.d.items.length - 1}`)?.focus());
+    },
+    'remove-item': (el) => {
+      s.d.items.splice(Number(el.dataset.i), 1);
+      s.update();
+    },
+    save: (el) => busy(el, async () => {
+      const d = s.d;
+      await save({ t: 'invoices', id, set: { items: d.items.filter((it) => it.d.trim() || it.p), tax: Number(d.tax) || 0, issued: d.issued || today(), due: d.due || null, notes: d.notes } });
+      s.editing = false;
+      toast('Invoice saved.');
+    }),
+    pay: () => {
+      s.paying = true;
+      s.update();
+    },
+    'pay-cancel': () => {
+      s.paying = false;
+      s.update();
+    },
+    'pay-save': (el) => busy(el, async () => {
+      await save({ t: 'invoices', id, set: { status: 'paid', paid: s.pay.date || today(), paid_how: s.pay.how } });
+      s.paying = false;
+      toast('Marked paid.');
+    }),
+    unpay: (el) => busy(el, async () => {
+      await save({ t: 'invoices', id, set: { status: 'unpaid', paid: null, paid_how: '' } });
+      toast('Marked unpaid.');
+    }),
+    delete: async (el) => {
+      if (!(await confirmBox(`Delete invoice ${docNo(inv().no)}?`, { yes: 'Delete', danger: true, detail: 'The job stays. You can make a new invoice from it.' }))) return;
+      await busy(el, async () => {
+        await save({ t: 'invoices', id, del: true });
+        closeSheet();
+        toast('Invoice deleted.');
+      });
+    },
+  };
+  s.input = {
+    f: (el) => {
+      s.d[el.name] = el.value;
+      if (el.name === 'tax') s.update();
+    },
+    item: (el) => {
+      const it = s.d.items[Number(el.dataset.i)];
+      const k = el.dataset.k;
+      it[k] = k === 'p' ? toCents(el.value) : k === 'q' ? Number(el.value) || 0 : el.value;
+      s.update();
+    },
+    pay: (el) => {
+      s.pay[el.name] = el.value;
+    },
+  };
+  return s;
+}
+
+function payForm(s) {
+  return html`<div class="pay-box">
+    <p><b>Record a payment</b></p>
+    <div class="grid2">
+      <label class="field"><span>How</span><select name="how" data-in="pay">${METHODS.map((m) => html`<option${raw(m === s.pay.how ? ' selected' : '')}>${m}</option>`)}</select></label>
+      <label class="field"><span>Paid on</span><input type="date" name="date" value="${s.pay.date}" data-in="pay"></label>
+    </div>
+    <div class="row-end"><button class="btn" type="button" data-act="pay-cancel">Cancel</button><button class="btn primary" type="button" data-act="pay-save">Mark paid</button></div>
+  </div>`;
+}
+
+function editForm(s) {
+  const d = s.d;
+  const t = totals(d.items, d.tax);
+  return html`<form class="form" data-form="noop" autocomplete="off">
+    <div class="grid2">
+      <label class="field"><span>Invoice date</span><input type="date" name="issued" value="${d.issued}" data-in="f"></label>
+      <label class="field"><span>Due</span><input type="date" name="due" value="${d.due}" data-in="f"></label>
+    </div>
+    <fieldset class="field"><legend>Work</legend>
+      ${d.items.length ? html`<div class="item-rows">
+        <div class="item-head" aria-hidden="true"><span>Description</span><span>Qty</span><span>Price</span><span></span></div>
+        ${d.items.map((it, i) => html`<div class="item-row">
+          <input id="inv-d-${i}" aria-label="Description" value="${it.d}" data-in="item" data-i="${i}" data-k="d" maxlength="300">
+          <input aria-label="Quantity" type="number" inputmode="decimal" step="any" min="0" value="${it.q}" data-in="item" data-i="${i}" data-k="q">
+          <input aria-label="Price each in dollars" inputmode="decimal" value="${centsInput(it.p)}" placeholder="0" data-in="item" data-i="${i}" data-k="p">
+          <button type="button" class="icon-btn" data-act="remove-item" data-i="${i}" aria-label="Remove line">${ic('x', 18)}</button>
+        </div>`)}
+      </div>` : ''}
+      <button type="button" class="btn sm" data-act="add-item">${ic('plus', 16)}<span>Add a line</span></button>
+      <div class="sum-row">
+        <label class="inline">Tax % <input name="tax" type="number" inputmode="decimal" step="any" min="0" max="30" value="${d.tax}" data-in="f"></label>
+        <span>Total <b>${money2(t.total)}</b></span>
+      </div>
+    </fieldset>
+    <label class="field"><span>Note on this invoice</span><textarea name="notes" rows="2" maxlength="2000" data-in="f">${d.notes}</textarea></label>
+  </form>`;
+}
+
+// ---- the printed page (also shown as the preview) ----
+function doc(kind, rec) {
+  const st = state.settings;
+  const client = db.clients.get(rec.client_id);
+  const job = kind === 'estimate' ? rec : db.jobs.get(rec.job_id);
+  const place = job ? placeOfJob(job) : firstPlace(rec.client_id);
+  const t = totals(rec.items || [], rec.tax);
+  const est = kind === 'estimate';
+  const date = est ? rec.est_sent || today() : rec.issued;
+  return html`<article class="doc">
+    <header class="doc-head">
+      <div class="doc-from">
+        ${st.logo ? html`<img class="doc-logo" src="${st.logo}" alt="">` : ''}
+        <b>${st.company || ''}</b>
+        ${st.address ? html`<span>${st.address}</span>` : ''}
+        <span>${[st.phone, st.email].filter(Boolean).join(' · ')}</span>
+      </div>
+      <div class="doc-title">
+        <h1>${est ? 'Estimate' : 'Invoice'}</h1>
+        <dl>
+          <dt>Number</dt><dd>${docNo(rec.no)}</dd>
+          <dt>Date</dt><dd>${fmtDate(date)}</dd>
+          ${est ? html`<dt>Good until</dt><dd>${fmtDate(addDays(date, 30))}</dd>` : rec.due ? html`<dt>Due</dt><dd>${fmtDate(rec.due)}</dd>` : ''}
+        </dl>
+      </div>
+    </header>
+    <section class="doc-to">
+      <h2>${est ? 'For' : 'Bill to'}</h2>
+      <b>${client?.name || ''}</b>
+      ${place ? html`<span>${placeFull(place)}</span>` : ''}
+      <span>${[client?.phone, client?.email].filter(Boolean).join(' · ')}</span>
+      ${job?.title ? html`<p class="doc-job">${job.title}</p>` : ''}
+    </section>
+    <table class="doc-items">
+      <thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th></tr></thead>
+      <tbody>${(rec.items || []).length ? rec.items.map((it) => html`<tr><td>${it.d}</td><td class="num">${it.q}</td><td class="num">${money2(it.p)}</td><td class="num">${money2(Math.round(it.q * it.p))}</td></tr>`)
+        : html`<tr><td colspan="4" class="muted">No lines yet.</td></tr>`}</tbody>
+      <tfoot>
+        ${rec.tax ? html`<tr><td colspan="3">Subtotal</td><td class="num">${money2(t.sub)}</td></tr><tr><td colspan="3">Tax (${rec.tax}%)</td><td class="num">${money2(t.tax)}</td></tr>` : ''}
+        <tr class="total"><td colspan="3">Total</td><td class="num">${money2(t.total)}</td></tr>
+        ${!est && rec.status === 'paid' ? html`<tr class="paid"><td colspan="3">Paid ${fmtDate(rec.paid)}${rec.paid_how ? ` · ${rec.paid_how}` : ''}</td><td class="num">${money2(t.total)}</td></tr>` : ''}
+      </tfoot>
+    </table>
+    ${rec.notes && !est ? html`<p class="doc-note">${rec.notes}</p>` : ''}
+    <footer class="doc-foot">
+      ${est ? html`<div class="sign"><span>Approved by</span><span>Date</span></div>` : st.pay_note ? html`<p><b>How to pay:</b> ${st.pay_note}</p>` : ''}
+      ${st.terms ? html`<p class="muted">${st.terms}</p>` : ''}
+      ${!est ? html`<p class="thanks">Thank you for your business.</p>` : ''}
+    </footer>
+  </article>`;
+}
+
+export function printDoc(kind, id) {
+  const rec = kind === 'estimate' ? db.jobs.get(id) : db.invoices.get(id);
+  if (!rec) return;
+  const host = document.getElementById('print');
+  host.innerHTML = String(doc(kind, rec));
+  const title = document.title;
+  document.title = `${kind === 'estimate' ? 'Estimate' : 'Invoice'} ${rec.no} - ${db.clients.get(rec.client_id)?.name || ''}`;
+  const done = () => {
+    host.innerHTML = '';
+    document.title = title;
+    window.removeEventListener('afterprint', done);
+  };
+  window.addEventListener('afterprint', done);
+  requestAnimationFrame(() => window.print());
+}

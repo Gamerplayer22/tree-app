@@ -1,0 +1,483 @@
+// Records: what each table may hold, who may change it, and how changes reach
+// every device (sync), get saved (save), clocked (clock), imported and exported.
+import { randomId, hashPassword, passwordProblem } from './auth.js';
+
+export class Bad extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times'];
+export const JOB_STATUS = ['request', 'estimate', 'scheduled', 'in_progress', 'done', 'canceled'];
+const JSON_COLS = { clients: ['tags'], crews: ['members'], jobs: ['items', 'people'], invoices: ['items'] };
+const OFFICE = ['owner', 'supervisor'];
+const REV = "(SELECT v FROM meta WHERE k = 'rev')";
+
+export const DEFAULT_SERVICES = [
+  ['Tree work', '#94601c'],
+  ['Tree treatments', '#c2569b'],
+  ['EAB injections', '#257de0'],
+  ['Lawn', '#00b894'],
+  ['Landscaping', '#f2a600'],
+];
+
+// ---- field rules -----------------------------------------------------------
+const ID_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const USER_RE = /^[A-Za-z0-9._-]{2,40}$/;
+
+const str = (max) => (v) => (v == null ? '' : String(v).trim().slice(0, max));
+const num = (min, max, optional = false) => (v) => {
+  if (v === '' || v == null) {
+    if (optional) return null;
+    v = 0;
+  }
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < min || n > max) throw new Bad('A number is out of range.');
+  return n;
+};
+const int = (min, max, optional = false) => (v) => {
+  const n = num(min, max, optional)(v);
+  return n == null ? n : Math.round(n);
+};
+const oneOf = (...values) => (v) => {
+  if (!values.includes(v)) throw new Bad(`Pick one of: ${values.join(', ')}.`);
+  return v;
+};
+const id = (optional = false) => (v) => {
+  if (v == null || v === '') {
+    if (optional) return null;
+    throw new Bad('Something is missing. Refresh and try again.');
+  }
+  v = String(v);
+  if (!ID_RE.test(v)) throw new Bad('Bad reference.');
+  return v;
+};
+const pattern = (re, message, optional = true) => (v) => {
+  if (v == null || v === '') {
+    if (optional) return null;
+    throw new Bad(message);
+  }
+  if (!re.test(String(v))) throw new Bad(message);
+  return String(v);
+};
+const date = (optional = true) => pattern(/^\d{4}-\d{2}-\d{2}$/, 'Use a real date.', optional);
+const time = pattern(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 08:30.');
+const color = (optional = true) => pattern(/^#[0-9a-fA-F]{6}$/, 'Pick a color.', optional);
+const bool = (v) => (v ? 1 : 0);
+const ids = (v) => {
+  const list = Array.isArray(v) ? v : [];
+  if (list.length > 60) throw new Bad('Too many selected.');
+  return JSON.stringify([...new Set(list.map(String).filter((x) => ID_RE.test(x)))]);
+};
+const items = (v) => {
+  const list = Array.isArray(v) ? v : [];
+  if (list.length > 100) throw new Bad('Too many line items.');
+  return JSON.stringify(list.map((it) => {
+    const q = Number(it?.q);
+    const p = Number(it?.p);
+    return {
+      d: String(it?.d ?? '').trim().slice(0, 300),
+      q: Number.isFinite(q) ? Math.round(q * 100) / 100 : 1,
+      p: Number.isFinite(p) ? Math.max(-1e9, Math.min(1e9, Math.round(p))) : 0,
+    };
+  }));
+};
+const username = (v) => {
+  v = String(v ?? '').trim();
+  if (!USER_RE.test(v)) throw new Bad('Usernames are 2–40 letters or numbers (no spaces).');
+  return v;
+};
+
+const RULES = {
+  users: { username, name: str(80), role: oneOf('owner', 'supervisor', 'crew'), phone: str(40), color: color(), active: bool },
+  services: { name: str(60), color: color(false), sort: int(0, 1000) },
+  crews: { name: str(60), color: color(), members: ids },
+  clients: { name: str(200), phone: str(40), email: str(120), notes: str(4000), tags: ids, status: oneOf('active', 'inactive') },
+  places: { client_id: id(), address: str(200), city: str(80), state: str(40), zip: str(20), lat: num(-90, 90, true), lng: num(-180, 180, true), notes: str(2000) },
+  jobs: {
+    client_id: id(), place_id: id(true), service_id: id(true), title: str(200), notes: str(4000),
+    status: oneOf(...JOB_STATUS), items, tax: num(0, 30), date: date(), time, hours: num(0, 2000),
+    people: ids, est_sent: date(), done: date(),
+  },
+  invoices: {
+    job_id: id(true), client_id: id(), items, tax: num(0, 30), issued: date(false), due: date(),
+    status: oneOf('unpaid', 'paid', 'void'), paid: date(), paid_how: str(40), notes: str(2000),
+  },
+  times: { user_id: id(), job_id: id(true), start: int(0, 1e14), end: int(0, 1e14, true), note: str(500) },
+};
+
+const REQUIRED = {
+  users: ['username', 'name', 'role'], services: ['name', 'color'], crews: ['name'], clients: ['name'],
+  places: ['client_id'], jobs: ['client_id'], invoices: ['client_id', 'issued'], times: ['user_id', 'start'],
+};
+
+const SETTINGS = {
+  company: str(100), phone: str(40), email: str(120), address: str(200), tax: num(0, 30),
+  terms: str(1500), pay_note: str(500), due_days: int(0, 120),
+  logo: (v) => {
+    v = String(v ?? '');
+    if (v && !/^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(v)) throw new Bad('Use a PNG, JPG, WebP or SVG logo.');
+    if (v.length > 140000) throw new Bad('That logo is too big. Use one under 100 KB.');
+    return v;
+  },
+};
+const PUBLIC_SETTINGS = ['company', 'phone', 'address', 'email'];
+
+function cleanFields(t, set) {
+  const rules = RULES[t];
+  const out = {};
+  for (const [key, value] of Object.entries(set || {})) {
+    if (!rules[key]) continue;
+    out[key] = rules[key](value);
+  }
+  return out;
+}
+
+function lineTotal(itemsJson, tax) {
+  const list = JSON.parse(itemsJson || '[]');
+  const sub = list.reduce((sum, it) => sum + Math.round((Number(it.q) || 0) * (Number(it.p) || 0)), 0);
+  return sub + Math.round((sub * (Number(tax) || 0)) / 100);
+}
+
+// ---- shaping rows for the person asking ------------------------------------
+function parse(text, fallback) {
+  try { return JSON.parse(text); } catch { return fallback; }
+}
+
+export function meShape(u) {
+  return { id: u.id, username: u.username, name: u.name, role: u.role, phone: u.phone, color: u.color };
+}
+
+function shape(t, row, user) {
+  if (row.deleted) return { id: row.id, deleted: 1 };
+  for (const col of JSON_COLS[t] || []) row[col] = parse(row[col], []);
+  if (t === 'users') {
+    const out = { id: row.id, name: row.name, role: row.role, phone: row.phone, color: row.color, active: row.active, has_pass: row.pass ? 1 : 0 };
+    if (user.role === 'owner') out.username = row.username;
+    return out;
+  }
+  if (t === 'jobs' && user.role === 'crew') {
+    row.items = row.items.map(({ d, q }) => ({ d, q }));
+    delete row.total;
+    delete row.tax;
+  }
+  delete row.rev;
+  delete row.deleted;
+  return row;
+}
+
+// ---- sync: everything that changed since the device last asked -------------
+export async function sync(env, user, since) {
+  const db = env.DB;
+  const rev = await db.prepare("SELECT v FROM meta WHERE k = 'rev'").first('v');
+  let reset = false;
+  if (since > rev) {
+    since = 0;
+    reset = true;
+  }
+  if (since === rev && since > 0) return { rev, me: meShape(user) };
+  const crew = user.role === 'crew';
+  const tables = TABLES.filter((t) => !(crew && t === 'invoices'));
+  const stmts = tables.map((t) => (crew && t === 'times'
+    ? db.prepare('SELECT * FROM times WHERE rev > ? AND user_id = ?').bind(since, user.id)
+    : db.prepare(`SELECT * FROM ${t} WHERE rev > ?${since ? '' : ' AND deleted = 0'}`).bind(since)));
+  stmts.push(db.prepare('SELECT k, v FROM settings WHERE rev > ?').bind(since));
+  const results = await db.batch(stmts);
+  const out = { rev, me: meShape(user), full: since === 0, reset, data: {} };
+  tables.forEach((t, i) => {
+    out.data[t] = results[i].results.map((row) => shape(t, row, user));
+  });
+  const settings = {};
+  for (const { k, v } of results[tables.length].results) {
+    if (crew && !PUBLIC_SETTINGS.includes(k)) continue;
+    settings[k] = parse(v, v);
+  }
+  out.data.settings = settings;
+  return out;
+}
+
+// ---- permissions -------------------------------------------------------------
+function permit(user, t, action, existing, set, rowId) {
+  const role = user.role;
+  if (t === 'users') {
+    const self = rowId === user.id;
+    if (self && action === 'edit') {
+      const keys = Object.keys(set);
+      if (role === 'owner' && keys.every((k) => ['name', 'phone', 'color', 'username'].includes(k))) return;
+      if (keys.every((k) => ['name', 'phone', 'color'].includes(k))) return;
+      throw new Bad('You can’t change your own role or turn off your own account.', 403);
+    }
+    if (role !== 'owner') throw new Bad('Only the owner can change the team.', 403);
+    if (self && action === 'del') throw new Bad('You can’t delete your own account.', 403);
+    return;
+  }
+  if (role === 'owner') return;
+  if (role === 'supervisor') {
+    if (['clients', 'places', 'jobs', 'invoices', 'times'].includes(t)) return;
+    throw new Bad('Only the owner can change this.', 403);
+  }
+  // crew: may move their own jobs along (start, finish) and add notes.
+  if (t === 'jobs' && action === 'edit' && existing) {
+    const people = parse(existing.people, []);
+    const keys = Object.keys(set);
+    if (!people.includes(user.id)) throw new Bad('That job isn’t assigned to you.', 403);
+    if (!keys.every((k) => ['status', 'notes', 'done'].includes(k))) throw new Bad('Ask a supervisor to change that.', 403);
+    if (set.status && !['scheduled', 'in_progress', 'done'].includes(set.status)) throw new Bad('Ask a supervisor to change that.', 403);
+    return;
+  }
+  throw new Bad('Ask a supervisor to change that.', 403);
+}
+
+// ---- save: a list of changes, applied together or not at all ----------------
+export async function save(env, user, ops) {
+  if (!Array.isArray(ops) || !ops.length) throw new Bad('Nothing to save.');
+  if (ops.length > 60) throw new Bad('Too many changes at once.');
+  const db = env.DB;
+  const stmts = [db.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'")];
+  const touched = {};
+  const touch = (t, rowId) => (touched[t] ||= new Set()).add(rowId);
+  let settingsTouched = false;
+
+  for (const op of ops) {
+    const t = op?.t;
+    if (t === 'settings') {
+      if (user.role !== 'owner') throw new Bad('Only the owner can change company settings.', 403);
+      for (const [k, v] of Object.entries(op.set || {})) {
+        if (!SETTINGS[k]) continue;
+        stmts.push(db.prepare(`INSERT INTO settings (k, v, rev) VALUES (?, ?, ${REV}) ON CONFLICT(k) DO UPDATE SET v = excluded.v, rev = excluded.rev`)
+          .bind(k, JSON.stringify(SETTINGS[k](v))));
+      }
+      settingsTouched = true;
+      continue;
+    }
+    if (!RULES[t]) throw new Bad('Unknown kind of record.');
+    const rowId = op.id ? id()(op.id) : randomId();
+    const existing = op.new ? null : await db.prepare(`SELECT * FROM ${t} WHERE id = ? AND deleted = 0`).bind(rowId).first();
+    if (!op.new && !existing) throw new Bad('That was changed or removed by someone else. Refresh and try again.', 409);
+
+    if (op.del) {
+      permit(user, t, 'del', existing, {}, rowId);
+      stmts.push(...(await deleteStatements(db, t, rowId)));
+      touch(t, rowId);
+      continue;
+    }
+
+    const set = cleanFields(t, op.set);
+    permit(user, t, op.new ? 'add' : 'edit', existing, set, rowId);
+
+    if ('name' in set && !set.name && ['clients', 'services', 'crews', 'users'].includes(t)) throw new Bad('Add a name.');
+    if (t === 'jobs' || t === 'invoices') {
+      if (op.new || 'items' in set || 'tax' in set) {
+        set.total = lineTotal(set.items ?? existing?.items ?? '[]', set.tax ?? existing?.tax ?? 0);
+      }
+    }
+    if (t === 'users') {
+      if (op.password != null) {
+        const problem = passwordProblem(op.password);
+        if (problem) throw new Bad(problem);
+        set.pass = await hashPassword(op.password);
+      }
+      if (set.active === 0 || set.role) stmts.push(db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(rowId));
+    }
+
+    if (op.new) {
+      for (const key of REQUIRED[t]) if (set[key] == null || set[key] === '') throw new Bad(`Missing ${key.replace('_id', '')}.`);
+      if (t === 'clients') set.created = Date.now();
+      if (t === 'jobs') {
+        set.created = Date.now();
+        set.created_by = user.id;
+      }
+      const cols = Object.keys(set);
+      const values = cols.map((c) => set[c]);
+      let extraCols = '';
+      let extraVals = '';
+      if (t === 'jobs' || t === 'invoices') {
+        const counter = t === 'jobs' ? 'job_no' : 'inv_no';
+        stmts.push(db.prepare(`UPDATE meta SET v = v + 1 WHERE k = '${counter}'`));
+        extraCols = ', no';
+        extraVals = `, CAST((SELECT v FROM meta WHERE k = '${counter}') AS TEXT)`;
+      }
+      stmts.push(db.prepare(
+        `INSERT INTO ${t} (id, ${cols.join(', ')}${extraCols}, rev) VALUES (?, ${cols.map(() => '?').join(', ')}${extraVals}, ${REV})`
+      ).bind(rowId, ...values));
+    } else {
+      const cols = Object.keys(set);
+      if (!cols.length) continue;
+      stmts.push(db.prepare(
+        `UPDATE ${t} SET ${cols.map((c) => `${c} = ?`).join(', ')}, rev = ${REV} WHERE id = ?`
+      ).bind(...cols.map((c) => set[c]), rowId));
+    }
+    touch(t, rowId);
+  }
+
+  try {
+    await db.batch(stmts);
+  } catch (err) {
+    if (/UNIQUE/.test(String(err?.message))) throw new Bad('That username is already taken.', 409);
+    throw err;
+  }
+  return readBack(db, user, touched, settingsTouched);
+}
+
+async function deleteStatements(db, t, rowId) {
+  const out = [db.prepare(`UPDATE ${t} SET deleted = 1, rev = ${REV} WHERE id = ?`).bind(rowId)];
+  if (t === 'clients') {
+    const n = await db.prepare('SELECT COUNT(*) AS n FROM invoices WHERE client_id = ? AND deleted = 0').bind(rowId).first('n');
+    if (n) throw new Bad('This client has invoices, so it can’t be deleted. Mark the client inactive instead.');
+    out.push(db.prepare(`UPDATE places SET deleted = 1, rev = ${REV} WHERE client_id = ? AND deleted = 0`).bind(rowId));
+    out.push(db.prepare(`UPDATE jobs SET deleted = 1, rev = ${REV} WHERE client_id = ? AND deleted = 0`).bind(rowId));
+  }
+  if (t === 'jobs') {
+    const n = await db.prepare('SELECT COUNT(*) AS n FROM invoices WHERE job_id = ? AND deleted = 0').bind(rowId).first('n');
+    if (n) throw new Bad('This job has an invoice. Delete or void the invoice first.');
+  }
+  if (t === 'users') {
+    out.push(db.prepare('UPDATE users SET active = 0 WHERE id = ?').bind(rowId));
+    out.push(db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(rowId));
+  }
+  return out;
+}
+
+async function readBack(db, user, touched, settingsTouched) {
+  const rows = {};
+  for (const [t, set] of Object.entries(touched)) {
+    const list = [...set];
+    const res = await db.prepare(`SELECT * FROM ${t} WHERE id IN (${list.map(() => '?').join(', ')})`).bind(...list).all();
+    rows[t] = res.results.map((row) => shape(t, row, user));
+  }
+  if (settingsTouched) {
+    const res = await db.prepare('SELECT k, v FROM settings').all();
+    rows.settings = Object.fromEntries(res.results.map(({ k, v }) => [k, parse(v, v)]));
+  }
+  const rev = await db.prepare("SELECT v FROM meta WHERE k = 'rev'").first('v');
+  return { rev, rows };
+}
+
+// ---- clock in / out (the server's clock decides the time) ------------------
+export async function clock(env, user, body) {
+  const db = env.DB;
+  const open = await db.prepare('SELECT * FROM times WHERE user_id = ? AND end IS NULL AND deleted = 0 ORDER BY start DESC LIMIT 1').bind(user.id).first();
+  const bump = db.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'");
+  let rowId;
+  if (body?.action === 'in') {
+    if (open) return readBack(db, user, { times: new Set([open.id]) });
+    rowId = randomId();
+    const jobId = id(true)(body.job_id);
+    await db.batch([bump, db.prepare(`INSERT INTO times (id, user_id, job_id, start, rev) VALUES (?, ?, ?, ?, ${REV})`).bind(rowId, user.id, jobId, Date.now())]);
+  } else if (body?.action === 'out') {
+    if (!open) throw new Bad('You aren’t clocked in.');
+    rowId = open.id;
+    await db.batch([bump, db.prepare(`UPDATE times SET end = ?, rev = ${REV} WHERE id = ?`).bind(Date.now(), rowId)]);
+  } else {
+    throw new Bad('Clock in or out?');
+  }
+  return readBack(db, user, { times: new Set([rowId]) });
+}
+
+// ---- import (owner): many rows at once, keeping their ids so a second import updates instead of duplicating
+const IMPORT_EXTRA = { jobs: { no: str(40), created: int(0, 1e14) }, invoices: { no: str(40) }, clients: { created: int(0, 1e14) } };
+
+export async function importRows(env, user, body) {
+  if (user.role !== 'owner') throw new Bad('Only the owner can import.', 403);
+  const db = env.DB;
+  const t = body?.t;
+  const list = body?.rows;
+  if (!Array.isArray(list) || list.length > 1000) throw new Bad('Send at most 1000 rows at a time.');
+  if (t === 'settings') return save(env, user, [{ t: 'settings', set: list[0] || {} }]);
+  if (!RULES[t]) throw new Bad('Unknown kind of record.');
+
+  const rules = { ...RULES[t], ...(IMPORT_EXTRA[t] || {}) };
+  const cols = Object.keys(rules);
+  let taken = null;
+  if (t === 'users') {
+    const res = await db.prepare('SELECT id, username FROM users').all();
+    taken = new Map(res.results.map((r) => [r.username.toLowerCase(), r.id]));
+  }
+  let skipped = 0;
+  let maxNo = 0;
+  const rows = [];
+  for (const raw of list) {
+    try {
+      const row = { id: id()(raw.id) };
+      for (const c of cols) {
+        if (raw[c] === undefined) continue;
+        try { row[c] = rules[c](raw[c]); } catch { /* keep the default for a bad field */ }
+      }
+      for (const key of REQUIRED[t]) if (row[key] == null || row[key] === '') throw new Error('missing');
+      if (t === 'jobs' || t === 'invoices') {
+        row.total = lineTotal(row.items || '[]', row.tax || 0);
+        const digits = Number(String(row.no || '').replace(/\D/g, '').slice(-9));
+        if (digits > maxNo) maxNo = digits;
+      }
+      if (t === 'users') {
+        let name = row.username;
+        for (let n = 2; taken.has(name.toLowerCase()) && taken.get(name.toLowerCase()) !== row.id; n++) name = `${row.username}${n}`;
+        row.username = name;
+        taken.set(name.toLowerCase(), row.id);
+      }
+      rows.push(row);
+    } catch {
+      skipped++;
+    }
+  }
+  if (!rows.length) return { imported: 0, skipped };
+
+  const allCols = ['id', ...cols, ...(t === 'jobs' || t === 'invoices' ? ['total'] : [])];
+  const update = allCols.filter((c) => c !== 'id' && !(t === 'users' && c === 'active'));
+  const stmts = [db.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'")];
+  // json_each lets one statement insert hundreds of rows; values already passed the rules above.
+  const chunk = 250;
+  for (let i = 0; i < rows.length; i += chunk) {
+    const part = rows.slice(i, i + chunk);
+    const present = allCols.filter((c) => part.some((r) => r[c] !== undefined));
+    stmts.push(db.prepare(
+      `INSERT INTO ${t} (${present.join(', ')}, rev, deleted)
+       SELECT ${present.map((c) => `json_extract(value, '$.${c}')`).join(', ')}, ${REV}, 0 FROM json_each(?) WHERE true
+       ON CONFLICT(id) DO UPDATE SET ${update.filter((c) => present.includes(c)).map((c) => `${c} = excluded.${c}`).join(', ')}, rev = excluded.rev, deleted = 0`
+    ).bind(JSON.stringify(part)));
+  }
+  if (maxNo) stmts.push(db.prepare(`UPDATE meta SET v = MAX(v, ?) WHERE k = '${t === 'jobs' ? 'job_no' : 'inv_no'}'`).bind(maxNo));
+  await db.batch(stmts);
+  return { imported: rows.length, skipped };
+}
+
+// ---- export (owner): everything in one file, without passwords ---------------
+export async function exportAll(env, user) {
+  if (user.role !== 'owner') throw new Bad('Only the owner can download a backup.', 403);
+  const db = env.DB;
+  const results = await db.batch([
+    ...TABLES.map((t) => db.prepare(`SELECT * FROM ${t} WHERE deleted = 0`)),
+    db.prepare('SELECT k, v FROM settings'),
+  ]);
+  const data = {};
+  TABLES.forEach((t, i) => {
+    data[t] = results[i].results.map((row) => {
+      for (const col of JSON_COLS[t] || []) row[col] = parse(row[col], []);
+      delete row.pass;
+      delete row.rev;
+      delete row.deleted;
+      return row;
+    });
+  });
+  data.settings = Object.fromEntries(results[TABLES.length].results.map(({ k, v }) => [k, parse(v, v)]));
+  return { app: 'tree-app', exported: new Date().toISOString(), data };
+}
+
+export function setupStatements(db, { company, name, user, pass, ownerId }) {
+  return [
+    db.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'"),
+    db.prepare(`INSERT INTO users (id, username, name, role, pass, rev) SELECT ?, ?, ?, 'owner', ?, ${REV} WHERE NOT EXISTS (SELECT 1 FROM users)`)
+      .bind(ownerId, user, name, pass),
+    db.prepare(`INSERT INTO settings (k, v, rev) VALUES ('company', ?, ${REV}), ('due_days', '15', ${REV}) ON CONFLICT(k) DO NOTHING`)
+      .bind(JSON.stringify(company)),
+    db.prepare(
+      `INSERT INTO services (id, name, color, sort, rev)
+       SELECT column1, column2, column3, column4, ${REV} FROM (VALUES ${DEFAULT_SERVICES.map(() => '(?, ?, ?, ?)').join(', ')})
+       WHERE NOT EXISTS (SELECT 1 FROM services)`
+    ).bind(...DEFAULT_SERVICES.flatMap(([label, hex], i) => [randomId(), label, hex, i])),
+  ];
+}
+
+export const rules = { username, str };

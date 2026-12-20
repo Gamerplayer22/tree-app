@@ -1,0 +1,324 @@
+// Map: every client house, colored by where its work stands (or by service),
+// with a list of what's in view beside it.
+import { html, raw, placeLine, mapsLink, relDay } from '../util.js';
+import {
+  db, isOffice, services, placeStage, placeServices, jobsOf, save, changed, clientName,
+} from '../store.js';
+import { STAGE, jobLabel, svcDot, ic, openSheet, closeSheet, busy, toast } from '../ui.js';
+import { MiniMap, lngX, latY } from '../minimap.js';
+
+export const STAGE_COLOR = { request: '#d93a3a', process: '#ef8a2b', good: '#1f9e4a' };
+const ORDER = { good: 0, process: 1, request: 2 };
+
+const ui = {
+  layer: 'map',
+  colorBy: 'stage',
+  stages: new Set(['request', 'process', 'good']),
+  svc: new Set(),
+  list: false,
+  sel: null,
+  view: null,
+  bounds: null,
+  fitted: false,
+  limit: 80,
+};
+let map = null;
+
+function allPoints() {
+  const order = services().map((s) => s.id);
+  const out = [];
+  for (const place of db.places.values()) {
+    if (place.lat == null || place.lng == null) continue;
+    const client = db.clients.get(place.client_id);
+    if (!client || client.status === 'inactive') continue;
+    const stage = placeStage(place.id);
+    const svc = new Set([...placeServices(place), ...(client.tags || [])]);
+    out.push({ id: place.id, place, client, stage, svc: order.filter((id) => svc.has(id)), x: lngX(place.lng), y: latY(place.lat) });
+  }
+  return out;
+}
+
+function shown(points) {
+  return points.filter((p) => ui.stages.has(p.stage) && (!ui.svc.size || p.svc.some((id) => ui.svc.has(id))));
+}
+
+function colored(points) {
+  return points
+    .map((p) => {
+      if (ui.colorBy === 'stage') return { ...p, color: STAGE_COLOR[p.stage], colors: null };
+      const ids = ui.svc.size ? p.svc.filter((id) => ui.svc.has(id)) : p.svc;
+      const colors = ids.map((id) => db.services.get(id)?.color).filter(Boolean);
+      return { ...p, color: colors[0] || '#8a938e', colors };
+    })
+    .sort((a, b) => ORDER[a.stage] - ORDER[b.stage]);
+}
+
+export default {
+  title: () => 'Map',
+  enter: (p) => {
+    ui.limit = 80;
+    if (p.q.place) {
+      ui.sel = p.q.place;
+      ui.view = null;
+    }
+  },
+  leave: () => {
+    if (map) {
+      ui.view = map.view();
+      map.destroy();
+      map = null;
+    }
+  },
+  render: () => {
+    const pts = allPoints();
+    const counts = { request: 0, process: 0, good: 0 };
+    for (const p of pts) if (!ui.svc.size || p.svc.some((id) => ui.svc.has(id))) counts[p.stage]++;
+    const vis = shown(pts);
+    const missing = [...db.places.values()].filter((pl) => pl.lat == null && db.clients.get(pl.client_id)?.status !== 'inactive').length;
+    return html`<div class="mapview ${ui.list ? 'list-open' : ''}">
+      <div class="map-bar">
+        <div class="chips scroll map-stages" role="group" aria-label="Show">
+          ${['request', 'process', 'good'].map((k) => html`<button type="button" class="chip" data-act="stage" data-v="${k}" aria-pressed="${ui.stages.has(k)}" title="${STAGE[k].hint}">
+            <i class="dot" style="--c:${STAGE_COLOR[k]}"></i>${STAGE[k].label} <span class="muted">${counts[k]}</span></button>`)}
+        </div>
+        <div class="chips scroll map-svcs" role="group" aria-label="Services">
+          <button type="button" class="chip" data-act="svc" data-v="" aria-pressed="${!ui.svc.size}">All services</button>
+          ${services().map((s) => html`<button type="button" class="chip" data-act="svc" data-v="${s.id}" aria-pressed="${ui.svc.has(s.id)}"><i class="dot" style="--c:${s.color}"></i>${s.name}</button>`)}
+        </div>
+        <div class="map-tools">
+          <div class="seg" role="group" aria-label="Color pins by">
+            <button type="button" data-act="color" data-v="stage" aria-pressed="${ui.colorBy === 'stage'}">By status</button>
+            <button type="button" data-act="color" data-v="service" aria-pressed="${ui.colorBy === 'service'}">By service</button>
+          </div>
+          <button type="button" class="btn sm list-toggle" data-act="toggle-list" aria-expanded="${ui.list}">${ic(ui.list ? 'map' : 'list', 16)}<span>${ui.list ? 'Map' : 'List'}</span></button>
+        </div>
+      </div>
+      <div class="map-wrap">
+        <div id="mm" class="mm-host" data-keep></div>
+        <div class="map-ctrls">
+          <button type="button" class="icon-btn" data-act="zoom" data-v="1" aria-label="Zoom in">${ic('plus', 20)}</button>
+          <button type="button" class="icon-btn" data-act="zoom" data-v="-1" aria-label="Zoom out">${ic('minus', 20)}</button>
+          <button type="button" class="icon-btn" data-act="fit" aria-label="Show all houses">${ic('map', 20)}</button>
+          <button type="button" class="icon-btn" data-act="locate" aria-label="Where am I">${ic('locate', 20)}</button>
+        </div>
+        <button type="button" class="layer-btn" data-act="layer" data-v="${ui.layer === 'map' ? 'sat' : 'map'}">${ic(ui.layer === 'map' ? 'satellite' : 'map', 18)}<span>${ui.layer === 'map' ? 'Satellite' : 'Streets'}</span></button>
+        <div id="map-pop" class="map-pop" data-keep hidden></div>
+        ${pts.length ? '' : html`<div class="map-empty"><p><b>No houses on the map yet.</b></p><p class="muted">Clients show up here once their address is found.${missing ? ` ${missing} address${missing === 1 ? '' : 'es'} still need a spot.` : ''}</p></div>`}
+      </div>
+      <aside class="map-list" aria-label="Houses in view">${listPanel(vis, missing)}</aside>
+    </div>`;
+  },
+  after: (el) => {
+    const host = el.querySelector('#mm');
+    if (!host) return;
+    if (!map || map.el !== host) {
+      map?.destroy();
+      map = new MiniMap(host, {
+        layer: ui.layer,
+        onPick: (hits) => pick(hits[0].id, hits),
+        onTap: () => pick(null),
+        onMove: (b) => {
+          ui.bounds = b;
+          changed();
+        },
+        onRender: placePopup,
+      });
+      const pts = colored(shown(allPoints()));
+      map.setPoints(pts);
+      const target = ui.sel && db.places.get(ui.sel);
+      if (target?.lat != null) {
+        map.setView({ cx: lngX(target.lng), cy: latY(target.lat), z: 17 });
+        map.select(ui.sel);
+        map.moveEnd();
+      } else if (ui.view) {
+        map.setView(ui.view);
+        map.moveEnd();
+      } else if (pts.length) {
+        map.fit(pts);
+      }
+    } else {
+      map.setPoints(colored(shown(allPoints())));
+    }
+    map.select(ui.sel);
+    renderPopup();
+  },
+  on: {
+    stage: (el) => {
+      const k = el.dataset.v;
+      if (ui.stages.has(k) && ui.stages.size > 1) ui.stages.delete(k);
+      else ui.stages.add(k);
+      changed();
+    },
+    svc: (el) => {
+      const id = el.dataset.v;
+      if (!id) ui.svc.clear();
+      else if (ui.svc.has(id)) ui.svc.delete(id);
+      else ui.svc.add(id);
+      changed();
+    },
+    color: (el) => {
+      ui.colorBy = el.dataset.v;
+      changed();
+    },
+    layer: (el) => {
+      ui.layer = el.dataset.v;
+      map?.setLayer(ui.layer);
+      changed();
+    },
+    'toggle-list': () => {
+      ui.list = !ui.list;
+      changed();
+    },
+    zoom: (el) => map?.zoomBy(Number(el.dataset.v)),
+    fit: () => {
+      const pts = shown(allPoints());
+      if (pts.length) map?.fit(pts);
+    },
+    locate: (el) => {
+      if (!navigator.geolocation) return toast('This device can’t share its location.');
+      el.disabled = true;
+      navigator.geolocation.getCurrentPosition((pos) => {
+        el.disabled = false;
+        if (!map) return;
+        map.me = { x: lngX(pos.coords.longitude), y: latY(pos.coords.latitude) };
+        map.flyTo(pos.coords.latitude, pos.coords.longitude, Math.max(map.z, 15));
+      }, () => {
+        el.disabled = false;
+        toast('Couldn’t get your location. Check location permission.', { kind: 'bad' });
+      }, { enableHighAccuracy: true, timeout: 10000 });
+    },
+    'list-pick': (el) => {
+      const place = db.places.get(el.dataset.id);
+      if (!place || !map) return;
+      if (window.matchMedia('(max-width: 899px)').matches) ui.list = false;
+      pick(place.id);
+      map.flyTo(place.lat, place.lng, Math.max(map.z, 16));
+      changed();
+    },
+    'pop-close': () => pick(null),
+    'pop-pick': (el) => pick(el.dataset.id),
+    'more-list': () => {
+      ui.limit += 80;
+      changed();
+    },
+  },
+};
+
+function inView(p) {
+  const b = ui.bounds;
+  return !b || (p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1);
+}
+
+function listPanel(vis, missing) {
+  const rows = vis.filter(inView).sort((a, b) => ORDER[b.stage] - ORDER[a.stage] || a.client.name.localeCompare(b.client.name));
+  return html`<p class="map-list-head"><b>${rows.length}</b> ${rows.length === 1 ? 'house' : 'houses'} in view${missing && isOffice() ? html` · <span class="muted">${missing} not on the map</span>` : ''}</p>
+    <ul class="rows">${rows.slice(0, ui.limit).map((p) => html`<li data-key="${p.id}"><button type="button" class="row-btn" data-act="list-pick" data-id="${p.id}"${raw(p.id === ui.sel ? ' aria-current="true"' : '')}>
+      <i class="dot" style="--c:${STAGE_COLOR[p.stage]}" title="${STAGE[p.stage].label}"></i>
+      <span class="grow"><b>${p.client.name}</b><span class="muted">${placeLine(p.place)}</span></span>
+      <span class="svcs">${p.svc.slice(0, 4).map((id) => svcDot(id))}</span>
+    </button></li>`)}</ul>
+    ${rows.length > ui.limit ? html`<button class="btn wide" type="button" data-act="more-list">Show more</button>` : ''}
+    ${!rows.length ? html`<p class="muted pad">Nothing here. Zoom out or change the filters.</p>` : ''}`;
+}
+
+// ---- the little card over a selected house ----
+let popAt = null;
+let popHits = [];
+
+function pick(id, hits = []) {
+  ui.sel = id;
+  popHits = hits.length > 1 ? hits.map((h) => h.id) : [];
+  map?.select(id);
+  renderPopup();
+  changed();
+}
+
+function renderPopup() {
+  const pop = document.getElementById('map-pop');
+  if (!pop) return;
+  const place = ui.sel && db.places.get(ui.sel);
+  if (!place || place.lat == null) {
+    pop.hidden = true;
+    popAt = null;
+    return;
+  }
+  const client = db.clients.get(place.client_id);
+  const stage = placeStage(place.id);
+  const open = jobsOf(place.client_id).filter((j) => !['done', 'canceled'].includes(j.status) && (!j.place_id || j.place_id === place.id)).slice(0, 3);
+  const dir = mapsLink(place);
+  pop.innerHTML = String(html`<div class="pop-in">
+    <button class="icon-btn pop-x" type="button" data-act="pop-close" aria-label="Close">${ic('x', 18)}</button>
+    <p class="pop-name"><b>${client?.name || ''}</b></p>
+    <p class="muted">${placeLine(place)}</p>
+    <p><span class="stage stage-${stage}"><i style="--c:${STAGE_COLOR[stage]}"></i>${STAGE[stage].label}</span></p>
+    ${open.length ? html`<ul class="pop-jobs">${open.map((j) => html`<li><button type="button" class="link" data-act="job" data-id="${j.id}">${svcDot(j.service_id)} ${j.title || db.services.get(j.service_id)?.name || 'Job'}</button> <span class="muted">${jobLabel(j)}${j.date ? ` · ${relDay(j.date)}` : ''}</span></li>`)}</ul>` : ''}
+    ${popHits.length > 1 ? html`<p class="muted small">Also here: ${popHits.filter((h) => h !== place.id).slice(0, 4).map((h, i) => html`${i ? ', ' : ''}<button type="button" class="link" data-act="pop-pick" data-id="${h}">${clientName(db.places.get(h)?.client_id)}</button>`)}</p>` : ''}
+    <div class="link-row">
+      <a class="btn sm" href="#/clients/${place.client_id}">${ic('user', 16)}<span>Client</span></a>
+      ${isOffice() ? html`<button class="btn sm" type="button" data-act="new-job" data-client="${place.client_id}">${ic('plus', 16)}<span>Job</span></button>` : ''}
+      ${dir ? html`<a class="btn sm" href="${dir}" target="_blank" rel="noopener">${ic('directions', 16)}<span>Go</span></a>` : ''}
+    </div>
+  </div>`);
+  pop.hidden = false;
+  popAt = { x: lngX(place.lng), y: latY(place.lat) };
+  placePopup();
+}
+
+function placePopup() {
+  const pop = document.getElementById('map-pop');
+  if (!pop || !popAt || !map || pop.hidden) return;
+  const { x, y } = map.project(popAt.x, popAt.y);
+  const off = x < 0 || y < 0 || x > map.w || y > map.h;
+  pop.style.visibility = off ? 'hidden' : 'visible';
+  pop.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  const card = pop.firstElementChild;
+  if (card) {
+    card.classList.toggle('below', y < card.offsetHeight + 24);
+    const half = card.offsetWidth / 2;
+    card.style.marginLeft = `${Math.round(Math.max(half + 8 - x, Math.min(0, map.w - 8 - half - x)))}px`;
+  }
+}
+
+// ---- set a house's spot by tapping the map (when the address can't be found) ----
+export function pickLocation(place) {
+  if (!place) return;
+  let mini = null;
+  let chosen = place.lat != null ? { lat: place.lat, lng: place.lng } : null;
+  const s = { title: () => 'Set on map', wide: true };
+  s.render = () => html`<p>Tap the house on the map. Zoom in close for the best spot.</p>
+    <p class="muted">${placeLine(place) || clientName(place.client_id)}</p>
+    <div class="pick-map" data-keep id="pick-map"></div>`;
+  s.foot = () => html`<button class="btn" type="button" data-act="close-sheet">Cancel</button>
+    <button class="btn primary" type="button" data-act="save-spot"${raw(chosen ? '' : ' disabled')}>Save spot</button>`;
+  s.on = {
+    'save-spot': (el) => busy(el, async () => {
+      await save({ t: 'places', id: place.id, set: { lat: Math.round(chosen.lat * 1e6) / 1e6, lng: Math.round(chosen.lng * 1e6) / 1e6 } });
+      closeSheet();
+      toast('Saved. It’s on the map now.');
+    }),
+  };
+  s.onClose = () => mini?.destroy();
+  openSheet(s);
+  requestAnimationFrame(() => {
+    const host = document.getElementById('pick-map');
+    if (!host) return;
+    const others = [...db.places.values()].filter((p) => p.lat != null);
+    const mark = () => mini.setPoints(chosen ? [{ id: 'spot', x: lngX(chosen.lng), y: latY(chosen.lat), color: '#d93a3a' }] : []);
+    mini = new MiniMap(host, {
+      layer: 'sat',
+      onTap: (ll) => {
+        chosen = ll;
+        mark();
+        s.update();
+      },
+      onPick: (hits, sx, sy) => {
+        chosen = mini.toLatLng(sx, sy);
+        mark();
+        s.update();
+      },
+    });
+    if (chosen) mini.setView({ cx: lngX(chosen.lng), cy: latY(chosen.lat), z: 18 });
+    else if (others.length) mini.fit(others.map((p) => ({ x: lngX(p.lng), y: latY(p.lat) })), { maxZoom: 13 });
+    mark();
+  });
+}

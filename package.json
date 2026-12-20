@@ -1,0 +1,21 @@
+{
+  "name": "tree-app",
+  "private": true,
+  "type": "module",
+  "description": "Clients, map, schedule, clock and invoices for one tree-service company.",
+  "scripts": {
+    "dev": "node scripts/build.mjs --watch --serve",
+    "build": "node scripts/build.mjs",
+    "db:local": "wrangler d1 migrations apply DB --local",
+    "db:remote": "wrangler d1 migrations apply DB --remote",
+    "deploy": "node scripts/build.mjs && wrangler deploy",
+    "test": "node tests/api.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.3",
+    "wrangler": "^4.92.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

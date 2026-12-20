@@ -1,0 +1,209 @@
+// End-to-end check of the server API against a running local server.
+// Run `npm run dev` (fresh local database), then `npm test`.
+// BASE=http://127.0.0.1:8787 by default. Uses owner "owner" / "testpass123".
+import assert from 'node:assert/strict';
+
+const BASE = process.env.BASE || 'http://127.0.0.1:8787';
+const results = [];
+
+function client() {
+  let cookie = '';
+  return async function call(method, path, body) {
+    const res = await fetch(`${BASE}/api/${path}`, {
+      method,
+      headers: { 'x-app': '1', ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const set = res.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    let data = null;
+    try { data = await res.json(); } catch { /* empty */ }
+    return { status: res.status, data };
+  };
+}
+
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push(['ok', name]);
+  } catch (err) {
+    results.push(['FAIL', name, err.message]);
+  }
+}
+
+const owner = client();
+const crew = client();
+const stranger = client();
+const id = (p) => `${p}${Math.random().toString(36).slice(2, 10)}`;
+const ids = { client: id('c'), place: id('p'), job: id('j'), crewUser: id('u'), inv: id('i') };
+let crewName = `crew${Date.now() % 100000}`;
+
+await step('setup or sign in as owner', async () => {
+  const me = await owner('GET', 'me');
+  if (me.data.setup) {
+    const r = await owner('POST', 'setup', { company: 'Test Tree Co', name: 'Olive Owner', username: 'owner', password: 'testpass123' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+  } else {
+    const r = await owner('POST', 'login', { username: 'owner', password: 'testpass123' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+  }
+});
+
+await step('wrong password is refused', async () => {
+  const r = await stranger('POST', 'login', { username: 'owner', password: 'nope-nope' });
+  assert.equal(r.status, 401);
+});
+
+await step('signed-out sync is refused', async () => {
+  const r = await stranger('GET', 'sync?since=0');
+  assert.equal(r.status, 401);
+});
+
+await step('POST without the app header is blocked', async () => {
+  const res = await fetch(`${BASE}/api/login`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } });
+  assert.equal(res.status, 403);
+});
+
+let rev0 = 0;
+await step('full sync has default services', async () => {
+  const r = await owner('GET', 'sync?since=0');
+  assert.equal(r.status, 200);
+  assert.ok(r.data.data.services.length >= 5, 'five default services');
+  assert.equal(r.data.me.role, 'owner');
+  rev0 = r.data.rev;
+});
+
+let services = [];
+await step('add client, address and scheduled job in one save', async () => {
+  const s = await owner('GET', 'sync?since=0');
+  services = s.data.data.services;
+  const r = await owner('POST', 'save', {
+    ops: [
+      { t: 'clients', id: ids.client, new: true, set: { name: 'Jamie Rivera', phone: '(605) 555-0101', tags: [services[2].id] } },
+      { t: 'places', id: ids.place, new: true, set: { client_id: ids.client, address: '1850 S Cleveland Ave', city: 'Sioux Falls', state: 'SD', lat: 43.529, lng: -96.69 } },
+      { t: 'jobs', id: ids.job, new: true, set: { client_id: ids.client, place_id: ids.place, service_id: services[0].id, title: 'Remove ash', status: 'request', items: [{ d: 'Remove 24 in ash', q: 1, p: 85000 }, { d: 'Stump', q: 2, p: 12550 }], tax: 6.2 } },
+    ],
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const job = r.data.rows.jobs[0];
+  assert.equal(job.total, Math.round((85000 + 25100) * 1.062), 'server computes the total');
+  assert.match(job.no, /^\d+$/);
+});
+
+await step('incremental sync returns only changes', async () => {
+  const r = await owner('GET', `sync?since=${rev0}`);
+  assert.ok(r.data.data.jobs.some((j) => j.id === ids.job));
+  assert.ok(!r.data.full);
+  const again = await owner('GET', `sync?since=${r.data.rev}`);
+  assert.equal(again.data.data, undefined, 'nothing new');
+});
+
+await step('owner adds a crew member with a password', async () => {
+  const r = await owner('POST', 'save', { ops: [{ t: 'users', id: ids.crewUser, new: true, set: { username: crewName, name: 'Casey Crew', role: 'crew' }, password: 'crewpass123' }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+});
+
+await step('duplicate username is refused', async () => {
+  const r = await owner('POST', 'save', { ops: [{ t: 'users', new: true, set: { username: crewName.toUpperCase(), name: 'Dup', role: 'crew' } }] });
+  assert.equal(r.status, 409);
+});
+
+await step('schedule the job for the crew member', async () => {
+  const r = await owner('POST', 'save', { ops: [{ t: 'jobs', id: ids.job, set: { status: 'scheduled', date: '2030-01-15', time: '08:00', people: [ids.crewUser] } }] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.rows.jobs[0].people, [ids.crewUser]);
+});
+
+await step('crew signs in and sees no prices or invoices', async () => {
+  const login = await crew('POST', 'login', { username: crewName, password: 'crewpass123' });
+  assert.equal(login.status, 200, JSON.stringify(login.data));
+  const r = await crew('GET', 'sync?since=0');
+  const job = r.data.data.jobs.find((j) => j.id === ids.job);
+  assert.ok(job, 'crew sees the job');
+  assert.equal(job.total, undefined);
+  assert.equal(job.items[0].p, undefined);
+  assert.equal(r.data.data.invoices, undefined);
+  assert.equal(r.data.data.users.find((u) => u.id === ids.crewUser).username, undefined, 'usernames are owner-only');
+});
+
+await step('crew can start their job but not change its price', async () => {
+  const ok = await crew('POST', 'save', { ops: [{ t: 'jobs', id: ids.job, set: { status: 'in_progress' } }] });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  const bad = await crew('POST', 'save', { ops: [{ t: 'jobs', id: ids.job, set: { items: [] } }] });
+  assert.equal(bad.status, 403);
+  const bad2 = await crew('POST', 'save', { ops: [{ t: 'clients', id: ids.client, set: { name: 'x' } }] });
+  assert.equal(bad2.status, 403);
+});
+
+await step('crew clocks in and out; server sets the time', async () => {
+  const a = await crew('POST', 'clock', { action: 'in' });
+  assert.equal(a.status, 200);
+  const t = a.data.rows.times[0];
+  assert.ok(Math.abs(t.start - Date.now()) < 60000);
+  const twice = await crew('POST', 'clock', { action: 'in' });
+  assert.equal(twice.data.rows.times[0].id, t.id, 'clocking in twice keeps one shift');
+  const b = await crew('POST', 'clock', { action: 'out' });
+  assert.ok(b.data.rows.times[0].end >= t.start);
+});
+
+await step('crew cannot reach owner-only things', async () => {
+  assert.equal((await crew('GET', 'export')).status, 403);
+  assert.equal((await crew('POST', 'import', { t: 'clients', rows: [] })).status, 403);
+  assert.equal((await crew('POST', 'save', { ops: [{ t: 'settings', set: { company: 'Hacked' } }] })).status, 403);
+  assert.equal((await crew('POST', 'save', { ops: [{ t: 'users', id: ids.crewUser, set: { role: 'owner' } }] })).status, 403);
+});
+
+await step('crew can change their own name', async () => {
+  const r = await crew('POST', 'save', { ops: [{ t: 'users', id: ids.crewUser, set: { name: 'Casey C.' } }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+});
+
+await step('invoice gets a number and totals', async () => {
+  await owner('POST', 'save', { ops: [{ t: 'jobs', id: ids.job, set: { status: 'done', done: '2030-01-15' } }] });
+  const r = await owner('POST', 'save', { ops: [{ t: 'invoices', id: ids.inv, new: true, set: { job_id: ids.job, client_id: ids.client, items: [{ d: 'Work', q: 1, p: 10000 }], tax: 0, issued: '2030-01-15' } }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.rows.invoices[0].total, 10000);
+  assert.match(r.data.rows.invoices[0].no, /^\d+$/);
+});
+
+await step('a job with an invoice cannot be deleted', async () => {
+  const r = await owner('POST', 'save', { ops: [{ t: 'jobs', id: ids.job, del: true }] });
+  assert.equal(r.status, 400);
+});
+
+await step('import upserts by id (second import updates)', async () => {
+  const rows = [{ id: 'cp-cli-1', name: 'Imported One', phone: '1', tags: [], status: 'active', created: Date.now() }];
+  const a = await owner('POST', 'import', { t: 'clients', rows });
+  assert.equal(a.data.imported, 1);
+  const b = await owner('POST', 'import', { t: 'clients', rows: [{ ...rows[0], name: 'Imported Uno' }] });
+  assert.equal(b.data.imported, 1);
+  const s = await owner('GET', 'sync?since=0');
+  const found = s.data.data.clients.filter((c) => c.id === 'cp-cli-1');
+  assert.equal(found.length, 1);
+  assert.equal(found[0].name, 'Imported Uno');
+});
+
+await step('imported jobs keep numbers and push the counter past them', async () => {
+  const r = await owner('POST', 'import', { t: 'jobs', rows: [{ id: 'cp-job-1', no: 'J-5000', client_id: 'cp-cli-1', status: 'done', items: [{ d: 'x', q: 1, p: 100 }], tax: 0, people: [] }] });
+  assert.equal(r.data.imported, 1);
+  const n = await owner('POST', 'save', { ops: [{ t: 'jobs', new: true, set: { client_id: 'cp-cli-1', title: 'after import' } }] });
+  assert.ok(Number(n.data.rows.jobs[0].no) > 5000, `got ${n.data.rows.jobs[0].no}`);
+});
+
+await step('export has data and no passwords', async () => {
+  const r = await owner('GET', 'export');
+  assert.equal(r.status, 200);
+  assert.ok(r.data.data.clients.length >= 2);
+  assert.ok(r.data.data.users.every((u) => u.pass === undefined));
+});
+
+await step('turning a person off signs them out', async () => {
+  await owner('POST', 'save', { ops: [{ t: 'users', id: ids.crewUser, set: { active: false } }] });
+  const r = await crew('GET', 'sync?since=0');
+  assert.equal(r.status, 401);
+});
+
+for (const [s, name, msg] of results) console.log(`${s === 'ok' ? '✓' : '✗'} ${name}${msg ? ` — ${msg}` : ''}`);
+const failed = results.filter(([s]) => s !== 'ok').length;
+console.log(failed ? `\n${failed} failed` : `\nall ${results.length} passed`);
+process.exit(failed ? 1 : 0);

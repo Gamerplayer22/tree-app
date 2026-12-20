@@ -1,0 +1,534 @@
+// One job, from request to estimate, schedule, work, done and invoice.
+// Opens as a side sheet from anywhere (Home, a client, the map, the schedule).
+import {
+  docNo,
+  html, raw, uid, today, addDays, relDay, fmtTime, fmtDay, money, totals, toCents, centsInput,
+  placeLine, mapsLink, phoneLink, fold,
+} from '../util.js';
+import {
+  db, state, save, isOffice, services, team, crews, clients, placesOf, invoicesOfJob, placeOfJob, userName, isMine,
+} from '../store.js';
+import { openSheet, closeSheet, busy, toast, confirmBox, jobLabel, svcDot, people, avatar, ic, empty, sheetTop } from '../ui.js';
+
+const STEPS = [
+  ['request', 'Request'],
+  ['estimate', 'Estimate'],
+  ['scheduled', 'Scheduled'],
+  ['in_progress', 'Working'],
+  ['done', 'Done'],
+];
+
+export function openJob(id) {
+  const job = db.jobs.get(id);
+  if (!job) {
+    toast('That job was removed.');
+    return;
+  }
+  openSheet(jobSheet(id));
+}
+
+export function newJob(prefill = {}) {
+  openSheet(jobSheet(null, prefill));
+}
+
+function blankDraft(prefill) {
+  const clientId = prefill.client_id || '';
+  return {
+    client_id: clientId,
+    place_id: clientId ? placesOf(clientId)[0]?.id || '' : '',
+    service_id: prefill.service_id || '',
+    title: prefill.title || '',
+    notes: '',
+    items: [],
+    tax: Number(state.settings.tax) || 0,
+    date: prefill.date || '',
+    time: '',
+    hours: '',
+    people: [],
+    status: prefill.date ? 'scheduled' : 'request',
+  };
+}
+
+function draftFrom(job) {
+  return {
+    client_id: job.client_id,
+    place_id: job.place_id || '',
+    service_id: job.service_id || '',
+    title: job.title,
+    notes: job.notes,
+    items: (job.items || []).map((it) => ({ ...it })),
+    tax: job.tax ?? (Number(state.settings.tax) || 0),
+    date: job.date || '',
+    time: job.time || '',
+    hours: job.hours || '',
+    people: [...(job.people || [])],
+    status: job.status,
+  };
+}
+
+function jobSheet(id, prefill = {}) {
+  const s = {
+    id,
+    editing: !id,
+    focus: '',
+    draft: id ? null : blankDraft(prefill),
+    clientQ: '',
+    repeat: { every: 0, times: 6 },
+    noteDraft: null,
+    wide: false,
+  };
+  const job = () => (s.id ? db.jobs.get(s.id) : null);
+
+  s.title = () => {
+    if (s.editing) return s.id ? 'Edit job' : 'New job';
+    const j = job();
+    return j ? (j.title || db.services.get(j.service_id)?.name || 'Job') : 'Job removed';
+  };
+  s.headExtra = () => (!s.editing && job()?.no ? html`<span class="muted small">${docNo(job().no)}</span>` : '');
+  s.render = () => {
+    const j = job();
+    if (s.id && !j) return empty('This job was removed.', 'Someone else may have deleted it.');
+    return s.editing ? editForm(s) : viewJob(s, j);
+  };
+  s.foot = () => {
+    if (s.editing) {
+      return html`<button class="btn" type="button" data-act="cancel-edit">Cancel</button>
+        <button class="btn primary" type="button" data-act="save-job">${s.id ? 'Save changes' : 'Add job'}</button>`;
+    }
+    const j = job();
+    if (!j || !isOffice()) return '';
+    return html`<button class="btn ghost danger" type="button" data-act="delete-job">${ic('trash', 18)}<span>Delete</span></button>
+      <button class="btn" type="button" data-act="edit-job">${ic('edit', 18)}<span>Edit</span></button>`;
+  };
+
+  const set = (patch) => {
+    Object.assign(s.draft, patch);
+    s.update();
+  };
+  const persist = async (el, patch, message) => busy(el, async () => {
+    await save({ t: 'jobs', id: s.id, set: patch });
+    if (message) toast(message);
+  });
+
+  s.on = {
+    'edit-job': (el) => {
+      s.draft = draftFrom(job());
+      s.editing = true;
+      s.focus = el.dataset.focus || '';
+      s.update();
+      sheetTop();
+      requestAnimationFrame(() => {
+        const target = document.getElementById(s.focus ? `jf-${s.focus}` : 'jf-title');
+        target?.scrollIntoView({ block: 'center' });
+        (target?.matches('input, textarea, select') ? target : target?.querySelector('input, button'))?.focus({ preventScroll: true });
+      });
+    },
+    'cancel-edit': () => {
+      if (!s.id) return closeSheet();
+      s.editing = false;
+      s.update();
+      sheetTop();
+    },
+    'pick-client': (el) => {
+      const places = placesOf(el.dataset.id);
+      set({ client_id: el.dataset.id, place_id: places[0]?.id || '' });
+      s.clientQ = '';
+    },
+    'change-client': () => set({ client_id: '', place_id: '' }),
+    'new-client': async () => {
+      const { clientSheet } = await import('./clients.js');
+      const keep = s.draft;
+      const name = s.clientQ;
+      openSheet(clientSheet(null, {
+        name,
+        onSaved: (clientId) => {
+          const next = jobSheet(null, {});
+          next.draft = { ...keep, client_id: clientId, place_id: placesOf(clientId)[0]?.id || '' };
+          openSheet(next);
+        },
+      }));
+    },
+    'pick-service': (el) => set({ service_id: s.draft.service_id === el.dataset.id ? '' : el.dataset.id }),
+    'toggle-person': (el) => {
+      const list = s.draft.people;
+      const i = list.indexOf(el.dataset.id);
+      if (i >= 0) list.splice(i, 1);
+      else list.push(el.dataset.id);
+      s.update();
+    },
+    'add-crew': (el) => {
+      const crew = db.crews.get(el.dataset.id);
+      const list = s.draft.people;
+      const all = crew.members.every((m) => list.includes(m));
+      s.draft.people = all ? list.filter((m) => !crew.members.includes(m)) : [...new Set([...list, ...crew.members.filter((m) => db.users.get(m)?.active)])];
+      s.update();
+    },
+    'add-item': () => {
+      s.draft.items.push({ d: '', q: 1, p: 0 });
+      s.update();
+      requestAnimationFrame(() => document.getElementById(`item-d-${s.draft.items.length - 1}`)?.focus());
+    },
+    'remove-item': (el) => {
+      s.draft.items.splice(Number(el.dataset.i), 1);
+      s.update();
+    },
+    'quick-date': (el) => set({ date: el.dataset.date, status: ['request', 'estimate'].includes(s.draft.status) ? s.draft.status : 'scheduled' }),
+    'save-job': (el) => busy(el, () => saveDraft(s)),
+    'delete-job': async (el) => {
+      const j = job();
+      if (invoicesOfJob(j.id).length) return toast('This job has an invoice. Delete the invoice first.', { kind: 'bad' });
+      if (!(await confirmBox('Delete this job?', { yes: 'Delete', danger: true, detail: 'This can’t be undone.' }))) return;
+      await busy(el, async () => {
+        await save({ t: 'jobs', id: j.id, del: true });
+        closeSheet();
+        toast('Job deleted.');
+      });
+    },
+    // next steps
+    'send-estimate': async (el) => {
+      const j = job();
+      if (!(j.items || []).length) {
+        s.on['edit-job']({ dataset: { focus: 'price' } });
+        toast('Add what the work costs first.');
+        return;
+      }
+      await persist(el, { status: 'estimate', est_sent: today() }, 'Estimate marked as sent.');
+      printEstimate(j.id);
+    },
+    'print-estimate': () => printEstimate(s.id),
+    approve: (el) => persist(el, { status: 'scheduled' }, 'Approved. Now pick a day.').then(() => s.on['edit-job']({ dataset: { focus: 'date' } })),
+    decline: async (el) => {
+      if (await confirmBox('Mark this job as canceled?', { yes: 'Cancel job', danger: true })) await persist(el, { status: 'canceled' }, 'Job canceled.');
+    },
+    reopen: (el) => persist(el, { status: 'request' }, 'Job reopened.'),
+    start: (el) => persist(el, { status: 'in_progress' }, 'Job started.'),
+    finish: (el) => persist(el, { status: 'done', done: today() }, 'Marked done.'),
+    'not-done': (el) => persist(el, { status: 'in_progress', done: null }),
+    'create-invoice': async (el) => {
+      const { createInvoice } = await import('./invoice.js');
+      await busy(el, () => createInvoice(job()));
+    },
+    'open-invoice': async (el) => {
+      const { openInvoice } = await import('./invoice.js');
+      openInvoice(el.dataset.id);
+    },
+    'note-edit': () => {
+      s.noteDraft = job().notes || '';
+      s.update();
+      requestAnimationFrame(() => document.getElementById('jf-note')?.focus());
+    },
+    'note-cancel': () => {
+      s.noteDraft = null;
+      s.update();
+    },
+    'note-save': (el) => busy(el, async () => {
+      await save({ t: 'jobs', id: s.id, set: { notes: s.noteDraft } });
+      s.noteDraft = null;
+      toast('Note saved.');
+    }),
+  };
+
+  s.input = {
+    field: (el) => {
+      const v = el.type === 'checkbox' ? el.checked : el.value;
+      s.draft[el.name] = v;
+      if (['tax', 'date', 'status', 'place_id'].includes(el.name)) s.update();
+    },
+    item: (el) => {
+      const it = s.draft.items[Number(el.dataset.i)];
+      const k = el.dataset.k;
+      it[k] = k === 'p' ? toCents(el.value) : k === 'q' ? Number(el.value) || 0 : el.value;
+      s.update();
+    },
+    'client-q': (el) => {
+      s.clientQ = el.value;
+      s.update();
+    },
+    note: (el) => {
+      s.noteDraft = el.value;
+    },
+    times: (el) => {
+      s.repeat.times = Math.max(2, Math.min(26, Number(el.value) || 2));
+    },
+  };
+  s.change = {
+    every: (el) => {
+      s.repeat.every = Number(el.value);
+      s.update();
+    },
+  };
+  return s;
+}
+
+// ---- view mode ----
+function stepTrack(job) {
+  if (job.status === 'canceled') return html`<p class="banner">This job was canceled.</p>`;
+  const at = STEPS.findIndex(([k]) => k === job.status);
+  return html`<ol class="steps" aria-label="Progress">
+    ${STEPS.map(([key, label], i) => html`<li class="${i < at ? 'past' : i === at ? 'now' : ''}"${raw(i === at ? ' aria-current="step"' : '')}><i></i><span>${label}</span></li>`)}
+  </ol>`;
+}
+
+function nextAction(job) {
+  const office = isOffice();
+  const mine = isMine(job);
+  const inv = invoicesOfJob(job.id).filter((i) => i.status !== 'void');
+  const btn = (act, label, icn, kind = 'primary') => html`<button class="btn ${kind}" type="button" data-act="${act}">${icn ? ic(icn, 18) : ''}<span>${label}</span></button>`;
+  const lines = [];
+  if (office) {
+    switch (job.status) {
+      case 'request':
+        lines.push((job.items || []).length
+          ? btn('send-estimate', 'Send estimate', 'send')
+          : html`<button class="btn primary" type="button" data-act="edit-job" data-focus="price">${ic('estimate', 18)}<span>Write estimate</span></button>`);
+        lines.push(btn('approve', 'Skip estimate, schedule it', '', ''));
+        break;
+      case 'estimate':
+        lines.push(btn('approve', 'Client said yes', 'check'));
+        lines.push(btn('print-estimate', 'Print estimate', 'print', ''));
+        lines.push(btn('decline', 'Client said no', '', 'ghost'));
+        break;
+      case 'scheduled':
+        if (!job.date) lines.push(html`<button class="btn primary" type="button" data-act="edit-job" data-focus="date">${ic('schedule', 18)}<span>Pick a day</span></button>`);
+        else lines.push(btn('start', 'Start job', 'play'));
+        break;
+      case 'in_progress':
+        lines.push(btn('finish', 'Mark done', 'check'));
+        break;
+      case 'done':
+        if (!inv.length) lines.push(btn('create-invoice', 'Create invoice', 'invoice'));
+        lines.push(btn('not-done', 'Not done yet', '', 'ghost'));
+        break;
+      case 'canceled':
+        lines.push(btn('reopen', 'Reopen job', 'undo', ''));
+        break;
+    }
+  } else if (mine) {
+    if (job.status === 'scheduled' && job.date) lines.push(btn('start', 'Start job', 'play'));
+    if (job.status === 'in_progress') lines.push(btn('finish', 'Mark done', 'check'));
+    if (job.status === 'done') lines.push(btn('not-done', 'Not done yet', '', 'ghost'));
+  }
+  return lines.length ? html`<div class="next">${lines}</div>` : '';
+}
+
+function viewJob(s, job) {
+  const client = db.clients.get(job.client_id);
+  const place = placeOfJob(job);
+  const office = isOffice();
+  const t = totals(job.items, job.tax);
+  const inv = invoicesOfJob(job.id);
+  const dir = mapsLink(place);
+  const tel = phoneLink(client?.phone);
+  return html`
+    ${stepTrack(job)}
+    <p class="job-when">${jobLabel(job)}${job.date ? html` · <b>${relDay(job.date)}</b>${job.time ? ` · ${fmtTime(job.time)}` : ''}${job.hours ? ` · ${job.hours} h` : ''}` : ''}</p>
+    ${nextAction(job)}
+
+    <section class="facts">
+      <div class="fact">
+        <span class="fact-k">Client</span>
+        <div class="fact-v">
+          ${client ? html`<a href="#/clients/${client.id}" data-act="go" data-href="#/clients/${client.id}"><b>${client.name}</b></a>` : 'Unknown client'}
+          ${place ? html`<div class="muted">${placeLine(place)}</div>` : ''}
+          ${place?.notes ? html`<div class="note-inline">${place.notes}</div>` : ''}
+          <div class="link-row">
+            ${dir ? html`<a class="btn sm" href="${dir}" target="_blank" rel="noopener">${ic('directions', 16)}<span>Directions</span></a>` : ''}
+            ${tel ? html`<a class="btn sm" href="${tel}">${ic('phone', 16)}<span>Call</span></a>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="fact"><span class="fact-k">Service</span><div class="fact-v">${svcDot(job.service_id, true)}</div></div>
+      <div class="fact">
+        <span class="fact-k">Crew</span>
+        <div class="fact-v">${(job.people || []).length ? html`<span class="names">${job.people.map((pid) => html`<span class="name-chip">${people([pid])} ${userName(pid)}</span>`)}</span>` : html`<span class="muted">Nobody yet</span>`}</div>
+      </div>
+      <div class="fact">
+        <span class="fact-k">Notes</span>
+        <div class="fact-v">
+          ${s.noteDraft != null ? html`<textarea id="jf-note" rows="4" data-in="note">${s.noteDraft}</textarea>
+            <div class="link-row"><button class="btn sm primary" type="button" data-act="note-save">Save note</button><button class="btn sm ghost" type="button" data-act="note-cancel">Cancel</button></div>`
+            : html`${job.notes ? html`<p class="pre">${job.notes}</p>` : html`<span class="muted">No notes</span>`}
+              ${office || isMine(job) ? html`<button class="link" type="button" data-act="note-edit">${job.notes ? 'Edit note' : 'Add a note'}</button>` : ''}`}
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <h3>${office ? 'Work and price' : 'Work'}</h3>
+      ${(job.items || []).length ? html`<table class="items">
+        <tbody>${job.items.map((it) => html`<tr><td>${it.d || '—'}${it.q !== 1 ? html` <span class="muted">× ${it.q}</span>` : ''}</td>${office ? html`<td class="num">${money(Math.round(it.q * it.p))}</td>` : ''}</tr>`)}</tbody>
+        ${office ? html`<tfoot>
+          ${job.tax ? html`<tr><td>Tax ${job.tax}%</td><td class="num">${money(t.tax)}</td></tr>` : ''}
+          <tr class="total"><td>Total</td><td class="num">${money(t.total)}</td></tr></tfoot>` : ''}
+      </table>` : html`<p class="muted">${office ? 'No price yet.' : 'No work list.'}</p>`}
+      ${office ? html`<div class="link-row">
+        <button class="btn sm" type="button" data-act="edit-job" data-focus="price">${ic('edit', 16)}<span>${(job.items || []).length ? 'Change price' : 'Add price'}</span></button>
+        ${(job.items || []).length ? html`<button class="btn sm" type="button" data-act="print-estimate">${ic('print', 16)}<span>Print estimate</span></button>` : ''}
+      </div>` : ''}
+      ${job.est_sent && office ? html`<p class="muted small">Estimate sent ${relDay(job.est_sent)}</p>` : ''}
+    </section>
+
+    ${office && inv.length ? html`<section class="block">
+      <h3>Invoice</h3>
+      ${inv.map((i) => html`<button class="row-btn" type="button" data-act="open-invoice" data-id="${i.id}">
+        ${ic('invoice', 18)}<span class="grow"><b>Invoice ${docNo(i.no)}</b> <span class="muted">${fmtDay(i.issued)}</span></span>
+        <span class="pay pay-${payState(i)}">${payLabel(i)}</span><b>${money(i.total)}</b></button>`)}
+    </section>` : ''}
+  `;
+}
+
+export function payState(inv) {
+  if (inv.status === 'paid') return 'paid';
+  if (inv.status === 'void') return 'void';
+  return inv.due && inv.due < today() ? 'late' : 'open';
+}
+export const payLabel = (inv) => ({ paid: 'Paid', void: 'Void', late: 'Overdue', open: 'Unpaid' })[payState(inv)];
+
+// ---- edit mode ----
+function clientPicker(s) {
+  const d = s.draft;
+  if (d.client_id) {
+    const c = db.clients.get(d.client_id);
+    const places = placesOf(d.client_id);
+    return html`<div class="field">
+      <span>Client</span>
+      <div class="picked"><b>${c?.name || 'Unknown client'}</b>${s.id ? '' : html`<button class="link" type="button" data-act="change-client">Change</button>`}</div>
+      ${places.length > 1 ? html`<label class="field"><span>Address</span><select name="place_id" data-in="field">
+        ${places.map((p) => html`<option value="${p.id}"${raw(p.id === d.place_id ? ' selected' : '')}>${placeLine(p) || 'No address'}</option>`)}
+      </select></label>` : places.length ? html`<p class="muted">${placeLine(places[0])}</p>` : ''}
+    </div>`;
+  }
+  const q = fold(s.clientQ.trim());
+  const found = q ? clients().filter((c) => fold(c.name).includes(q) || placesOf(c.id).some((p) => fold(p.address).includes(q))).slice(0, 6) : [];
+  return html`<div class="field">
+    <label for="jf-client">Client</label>
+    <input id="jf-client" type="search" placeholder="Search by name or address" autocomplete="off" value="${s.clientQ}" data-in="client-q" autofocus>
+    ${q ? html`<div class="pick-list">
+      ${found.map((c) => html`<button type="button" class="row-btn" data-act="pick-client" data-id="${c.id}"><b>${c.name}</b><span class="muted">${placeLine(placesOf(c.id)[0])}</span></button>`)}
+      <button type="button" class="row-btn add" data-act="new-client">${ic('plus', 18)}<span>New client “${s.clientQ.trim()}”</span></button>
+    </div>` : ''}
+  </div>`;
+}
+
+function editForm(s) {
+  const d = s.draft;
+  const office = isOffice();
+  const t = totals(d.items, d.tax);
+  const teamList = team();
+  return html`<form class="form" data-form="noop" autocomplete="off">
+    ${clientPicker(s)}
+
+    <fieldset class="field">
+      <legend>Service</legend>
+      <div class="chips">${services().map((sv) => html`<button type="button" class="chip" data-act="pick-service" data-id="${sv.id}" aria-pressed="${sv.id === d.service_id}"><i class="dot" style="--c:${sv.color}"></i>${sv.name}</button>`)}</div>
+    </fieldset>
+
+    <label class="field"><span>What needs doing?</span>
+      <input id="jf-title" name="title" value="${d.title}" maxlength="200" placeholder="Remove 2 ash trees by the garage" data-in="field">
+    </label>
+    <label class="field"><span>Notes</span>
+      <textarea name="notes" rows="3" maxlength="4000" placeholder="Gate code, dog, where to park…" data-in="field">${d.notes}</textarea>
+    </label>
+
+    ${office ? html`<fieldset class="field" id="jf-price">
+      <legend>Price</legend>
+      ${d.items.length ? html`<div class="item-rows">
+        <div class="item-head" aria-hidden="true"><span>Description</span><span>Qty</span><span>Price</span><span></span></div>
+        ${d.items.map((it, i) => html`<div class="item-row">
+          <input id="item-d-${i}" aria-label="Description" value="${it.d}" data-in="item" data-i="${i}" data-k="d" maxlength="300">
+          <input aria-label="Quantity" type="number" inputmode="decimal" step="any" min="0" value="${it.q}" data-in="item" data-i="${i}" data-k="q">
+          <input aria-label="Price each in dollars" inputmode="decimal" value="${centsInput(it.p)}" placeholder="0" data-in="item" data-i="${i}" data-k="p">
+          <button type="button" class="icon-btn" data-act="remove-item" data-i="${i}" aria-label="Remove line">${ic('x', 18)}</button>
+        </div>`)}
+      </div>` : ''}
+      <button type="button" class="btn sm" data-act="add-item">${ic('plus', 16)}<span>Add a line</span></button>
+      <div class="sum-row">
+        <label class="inline">Tax % <input name="tax" type="number" inputmode="decimal" step="any" min="0" max="30" value="${d.tax}" data-in="field"></label>
+        <span>Total <b>${money(t.total)}</b></span>
+      </div>
+    </fieldset>` : ''}
+
+    <fieldset class="field">
+      <legend>Schedule</legend>
+      <div class="grid3">
+        <label class="field"><span>Day</span><input id="jf-date" name="date" type="date" value="${d.date}" data-in="field"></label>
+        <label class="field"><span>Start</span><input name="time" type="time" value="${d.time}" data-in="field"></label>
+        <label class="field"><span>Hours</span><input name="hours" type="number" inputmode="decimal" min="0" step="0.5" value="${d.hours}" placeholder="—" data-in="field"></label>
+      </div>
+      <div class="chips quick">
+        <button type="button" class="chip" data-act="quick-date" data-date="${today()}">Today</button>
+        <button type="button" class="chip" data-act="quick-date" data-date="${addDays(today(), 1)}">Tomorrow</button>
+        ${d.date ? html`<button type="button" class="chip" data-act="quick-date" data-date="">No day yet</button>` : ''}
+      </div>
+      <p class="label-sm">Who’s going</p>
+      ${crews().length ? html`<div class="chips">${crews().map((c) => html`<button type="button" class="chip" data-act="add-crew" data-id="${c.id}">${ic('team', 16)}${c.name}</button>`)}</div>` : ''}
+      <div class="chips">${teamList.map((u) => html`<button type="button" class="chip person" data-act="toggle-person" data-id="${u.id}" aria-pressed="${d.people.includes(u.id)}">${avatar(u.id, 20)}${u.name}</button>`)}</div>
+      ${!s.id || !hasDate(s) ? html`<div class="grid2 repeat">
+        <label class="field"><span>Repeat</span><select data-change="every">
+          ${[[0, 'Doesn’t repeat'], [1, 'Every week'], [2, 'Every 2 weeks'], [4, 'Every 4 weeks']].map(([v, l]) => html`<option value="${v}"${raw(v === s.repeat.every ? ' selected' : '')}>${l}</option>`)}
+        </select></label>
+        ${s.repeat.every ? html`<label class="field"><span>How many visits</span><input type="number" min="2" max="26" value="${s.repeat.times}" data-in="times"></label>` : ''}
+      </div>` : ''}
+    </fieldset>
+
+    ${s.id && office ? html`<label class="field"><span>Stage</span><select name="status" data-in="field">
+      ${[...STEPS, ['canceled', 'Canceled']].map(([k, l]) => html`<option value="${k}"${raw(k === d.status ? ' selected' : '')}>${l}</option>`)}
+    </select></label>` : ''}
+  </form>`;
+}
+
+function hasDate(s) {
+  return Boolean(db.jobs.get(s.id)?.date);
+}
+
+async function saveDraft(s) {
+  const d = s.draft;
+  if (!d.client_id) {
+    toast('Pick a client first.', { kind: 'bad' });
+    document.getElementById('jf-client')?.focus();
+    return;
+  }
+  const set = {
+    client_id: d.client_id,
+    place_id: d.place_id || null,
+    service_id: d.service_id || null,
+    title: d.title.trim(),
+    notes: d.notes,
+    date: d.date || null,
+    time: d.time || null,
+    hours: d.hours === '' ? 0 : Number(d.hours) || 0,
+    people: d.people,
+  };
+  if (isOffice()) {
+    set.items = d.items.filter((it) => it.d.trim() || it.p);
+    set.tax = Number(d.tax) || 0;
+  }
+  const before = s.id ? db.jobs.get(s.id) : null;
+  let status = d.status;
+  // Giving a request a day means it was approved: it moves to Scheduled
+  // (unless the stage was changed by hand in this same edit).
+  if (d.date && ['request', 'estimate'].includes(status) && (!before || (!before.date && before.status === status))) status = 'scheduled';
+  set.status = status;
+  if (status === 'done' && !before?.done) set.done = today();
+
+  const ops = [];
+  const firstId = s.id || uid();
+  ops.push(s.id ? { t: 'jobs', id: s.id, set } : { t: 'jobs', id: firstId, new: true, set });
+  if (s.repeat.every && d.date) {
+    for (let i = 1; i < s.repeat.times; i++) {
+      ops.push({ t: 'jobs', id: uid(), new: true, set: { ...set, date: addDays(d.date, 7 * s.repeat.every * i), status: 'scheduled' } });
+    }
+  }
+  await save(ops);
+  toast(ops.length > 1 ? `Saved ${ops.length} visits.` : s.id ? 'Job saved.' : 'Job added.');
+  s.id = firstId;
+  s.editing = false;
+  s.repeat.every = 0;
+  s.update();
+  sheetTop();
+}
+
+async function printEstimate(jobId) {
+  const { printDoc } = await import('./invoice.js');
+  printDoc('estimate', jobId);
+}

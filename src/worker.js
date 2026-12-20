@@ -1,0 +1,138 @@
+// tree-app server: serves the app files and a small JSON API under /api/.
+import {
+  sessionUser, createSession, endSession, sessionCookie, hashPassword, checkPassword,
+  passwordProblem, throttled, noteFailure, clearFailures, randomId,
+} from './auth.js';
+import { sync, save, clock, importRows, exportAll, meShape, setupStatements, rules, Bad } from './data.js';
+
+const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { ...HEADERS, ...headers } });
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
+    try {
+      return await api(req, env, url);
+    } catch (err) {
+      if (err instanceof Bad) return json({ error: err.message }, err.status);
+      console.error(err);
+      return json({ error: 'Something went wrong on the server. Try again.' }, 500);
+    }
+  },
+};
+
+async function readBody(req) {
+  const size = Number(req.headers.get('content-length') || 0);
+  if (size > 6e6) throw new Bad('That is too much data at once.', 413);
+  try {
+    return await req.json();
+  } catch {
+    throw new Bad('Bad request.');
+  }
+}
+
+async function api(req, env, url) {
+  const path = url.pathname.slice(5);
+  const post = req.method === 'POST';
+  if (post) {
+    const origin = req.headers.get('origin');
+    if ((origin && origin !== url.origin) || req.headers.get('x-app') !== '1') return json({ error: 'Blocked.' }, 403);
+  } else if (req.method !== 'GET') {
+    return json({ error: 'Not allowed.' }, 405);
+  }
+  const body = post ? await readBody(req) : null;
+
+  if (path === 'login' && post) return login(req, env, body);
+  if (path === 'setup' && post) return setup(req, env, body);
+
+  const user = await sessionUser(env, req);
+  if (path === 'me') {
+    if (user) return json({ me: meShape(user) });
+    const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first('n');
+    const company = await env.DB.prepare("SELECT v FROM settings WHERE k = 'company'").first('v');
+    return json({ me: null, setup: count === 0, needsKey: Boolean(env.SETUP_KEY), company: company ? JSON.parse(company) : '' });
+  }
+  if (!user) return json({ error: 'Please sign in again.' }, 401);
+
+  if (post) {
+    switch (path) {
+      case 'logout':
+        await endSession(env, req);
+        return json({ ok: true }, 200, { 'set-cookie': sessionCookie(req, '', 0) });
+      case 'save': return json(await save(env, user, body?.ops));
+      case 'clock': return json(await clock(env, user, body));
+      case 'password': return json(await changePassword(env, user, body));
+      case 'import': return json(await importRows(env, user, body));
+    }
+  } else {
+    switch (path) {
+      case 'sync': return json(await sync(env, user, Math.max(0, Number(url.searchParams.get('since')) || 0)));
+      case 'export': return json(await exportAll(env, user), 200, {
+        'content-disposition': `attachment; filename="tree-app-backup-${new Date().toISOString().slice(0, 10)}.json"`,
+      });
+    }
+  }
+  return json({ error: 'Not found.' }, 404);
+}
+
+async function login(req, env, body) {
+  const username = String(body?.username || '').trim().slice(0, 60);
+  const password = String(body?.password || '');
+  if (!username || !password) return json({ error: 'Type your username and password.' }, 400);
+  const keys = [`u:${username.toLowerCase()}`, `ip:${req.headers.get('cf-connecting-ip') || 'local'}`];
+  const wait = await throttled(env, keys);
+  if (wait) return json({ error: `Too many wrong tries. Wait ${wait} minute${wait === 1 ? '' : 's'} and try again.` }, 429);
+
+  const row = await env.DB.prepare('SELECT * FROM users WHERE username = ? AND deleted = 0').bind(username).first();
+  const ok = await checkPassword(password, row?.pass || 'pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$x');
+  if (!row || !ok) {
+    await noteFailure(env, keys);
+    return json({ error: row && !row.pass ? 'This account has no password yet. Ask the owner to set one.' : 'Wrong username or password.' }, 401);
+  }
+  if (!row.active) return json({ error: 'This account is turned off. Ask the owner.' }, 403);
+  await clearFailures(env, keys);
+  const token = await createSession(env, row.id);
+  return json({ me: meShape(row) }, 200, { 'set-cookie': sessionCookie(req, token) });
+}
+
+async function setup(req, env, body) {
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first('n');
+  if (count > 0) return json({ error: 'This app is already set up. Sign in instead.' }, 409);
+  if (env.SETUP_KEY && body?.key !== env.SETUP_KEY) return json({ error: 'That setup code is wrong.' }, 403);
+  const company = rules.str(100)(body?.company);
+  const name = rules.str(80)(body?.name);
+  const user = rules.username(body?.username);
+  if (!company || !name) throw new Bad('Add the company name and your name.');
+  const problem = passwordProblem(body?.password);
+  if (problem) throw new Bad(problem);
+  const ownerId = randomId();
+  await env.DB.batch(setupStatements(env.DB, { company, name, user, pass: await hashPassword(body.password), ownerId }));
+  const row = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(ownerId).first();
+  if (!row) return json({ error: 'This app is already set up. Sign in instead.' }, 409);
+  const token = await createSession(env, row.id);
+  return json({ me: meShape(row) }, 200, { 'set-cookie': sessionCookie(req, token) });
+}
+
+// Your own password needs the current one. The owner can set anyone else's.
+async function changePassword(env, user, body) {
+  const problem = passwordProblem(body?.password);
+  if (problem) throw new Bad(problem);
+  const targetId = body?.id || user.id;
+  if (targetId === user.id) {
+    if (!(await checkPassword(String(body?.current || ''), user.pass))) throw new Bad('Your current password is wrong.', 403);
+  } else if (user.role !== 'owner') {
+    throw new Bad('Only the owner can set someone else’s password.', 403);
+  }
+  const target = await env.DB.prepare('SELECT id FROM users WHERE id = ? AND deleted = 0').bind(targetId).first();
+  if (!target) throw new Bad('That person isn’t on the team anymore.', 404);
+  const hash = await hashPassword(body.password);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'"),
+    env.DB.prepare("UPDATE users SET pass = ?, rev = (SELECT v FROM meta WHERE k = 'rev') WHERE id = ?").bind(hash, targetId),
+    targetId === user.id
+      ? env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').bind(targetId, user.sid)
+      : env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId),
+  ]);
+  return { ok: true };
+}
