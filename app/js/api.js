@@ -11,12 +11,13 @@ export const whenSignedOut = (fn) => { onSignedOut = fn; };
 
 async function call(method, path, body) {
   let res;
+  const form = body instanceof FormData;
   try {
     res = await fetch(`/api/${path}`, {
       method,
       credentials: 'same-origin',
-      headers: body === undefined ? { 'x-app': '1' } : { 'content-type': 'application/json', 'x-app': '1' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined || form ? { 'x-app': '1' } : { 'content-type': 'application/json', 'x-app': '1' },
+      body: body === undefined || form ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError('No connection. Check your signal and try again.', 0);

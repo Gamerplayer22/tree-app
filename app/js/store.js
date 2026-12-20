@@ -3,7 +3,7 @@
 import { api } from './api.js';
 import { today, byText } from './util.js';
 
-export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times'];
+export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos'];
 export const state = { me: null, rev: 0, settings: {}, v: 0, ready: false, offline: false };
 export const db = Object.fromEntries(TABLES.map((t) => [t, new Map()]));
 
@@ -157,6 +157,14 @@ export async function save(ops) {
   return res.rows;
 }
 
+export async function uploadPhoto(form) {
+  const res = await api.post('photos', form);
+  apply(res.rows);
+  changed();
+  persist();
+  return res.rows;
+}
+
 export async function clock(action, jobId = null) {
   const res = await api.post('clock', { action, job_id: jobId });
   apply(res.rows);
@@ -195,6 +203,12 @@ export const jobsOf = (clientId) => cached('jobsBy', () => groupBy(db.jobs.value
 export const invoicesOf = (clientId) => cached('invBy', () => groupBy(db.invoices.values(), 'client_id', (a, b) => b.issued.localeCompare(a.issued))).get(clientId) || [];
 export const invoicesOfJob = (jobId) => cached('invByJob', () => groupBy(db.invoices.values(), 'job_id')).get(jobId) || [];
 export const jobsOn = (day) => cached('jobsByDay', () => groupBy([...db.jobs.values()].filter((j) => j.date && j.status !== 'canceled'), 'date', byTime)).get(day) || [];
+const byCreated = (a, b) => (a.created || 0) - (b.created || 0);
+export const photosOf = (ownerId) => cached('photosBy', () => groupBy(db.photos.values(), 'owner_id', byCreated)).get(ownerId) || [];
+// A client's photos: their own, then every job's (newest job first), skipping removed jobs.
+export const photosOfClient = (clientId) => cached(`photosClient:${clientId}`, () => [...db.photos.values()]
+  .filter((p) => p.client_id === clientId && (p.owner === 'clients' || db.jobs.has(p.owner_id)))
+  .sort((a, b) => (a.owner === 'clients' ? 0 : 1) - (b.owner === 'clients' ? 0 : 1) || b.created - a.created));
 export const firstPlace = (clientId) => placesOf(clientId)[0] || null;
 export const placeOfJob = (job) => (job.place_id && db.places.get(job.place_id)) || firstPlace(job.client_id);
 export const clientName = (id) => db.clients.get(id)?.name || 'Unknown client';

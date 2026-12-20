@@ -11,6 +11,7 @@ import { showLogin } from './views/login.js';
 import home from './views/home.js';
 import clients from './views/clients.js';
 import { openJob, newJob } from './views/job.js';
+import { addPhotos, openViewer } from './photos.js';
 
 const VIEWS = {
   home: async () => home,
@@ -199,7 +200,9 @@ const GLOBAL = {
     signedOut();
   }),
   refresh: () => sync(),
+  'photo-open': (el) => openViewer(el.closest('[data-ids]').dataset.ids.split(','), Number(el.dataset.i)),
 };
+const GLOBAL_CHANGE = { 'photo-add': (el) => addPhotos(el) };
 
 async function clockAction(el) {
   const open = openTime();
@@ -226,8 +229,9 @@ function oops(err) {
 
 function handlerFor(kind, name, el) {
   const sheet = currentSheet();
-  if (sheet && inSheet(el)) return sheet[kind]?.[name] || (kind === 'on' ? GLOBAL[name] : null);
-  return current.view?.[kind]?.[name] || (kind === 'on' ? GLOBAL[name] : null);
+  const global = kind === 'on' ? GLOBAL[name] : kind === 'change' ? GLOBAL_CHANGE[name] : null;
+  if (sheet && inSheet(el)) return sheet[kind]?.[name] || global;
+  return current.view?.[kind]?.[name] || global;
 }
 
 document.addEventListener('click', (e) => {

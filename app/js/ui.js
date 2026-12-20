@@ -100,7 +100,6 @@ export function openSheet(next) {
   if (!replacing) opener = document.activeElement;
   sheet = next;
   next.update = paintSheet;
-  dlg.classList.toggle('wide', Boolean(next.wide));
   dlg.innerHTML = '';
   paintSheet();
   if (!dlg.open) dlg.showModal();
@@ -115,6 +114,7 @@ export function openSheet(next) {
 function paintSheet() {
   if (!sheet) return;
   const foot = sheet.foot ? String(sheet.foot()).trim() : '';
+  dlg.classList.toggle('wide', Boolean(typeof sheet.wide === 'function' ? sheet.wide() : sheet.wide));
   morph(dlg, html`<div class="sheet-in">
     <header class="sheet-head">
       <h2 id="sheet-title" tabindex="-1">${sheet.title()}</h2>

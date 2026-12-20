@@ -7,7 +7,8 @@ a username and password, as **owner**, **supervisor** or **crew**.
 | Screen | What it does |
 |---|---|
 | Home | Today's projects, jobs waiting for an estimate, jobs waiting for an invoice. Crews see their own day, with Directions, Start and Mark done. |
-| Clients | Search hundreds of clients by name, address or phone. Each client shows their addresses, services, jobs and invoices. |
+| Clients | Search hundreds of clients by name, address or phone. Each client shows their addresses, services, jobs, photos and invoices. |
+| Jobs | Open in a window in the middle of the screen (full screen on phones): the steps from request to done, price, crew, notes and photos. Crews can add photos to their own jobs. |
 | Map | Every house. Pins are red (request), orange (in process) or green (all good), or colored by service. Filter by service (Tree work, EAB injections, Lawn…). Street or satellite view, with a list of what's in view. |
 | Schedule | A week (who goes where each day) or the whole month at once. The office can drag a job to another day. |
 | Stats | Money invoiced and collected, work done by service, and everyone's hours. Office only. |
@@ -64,6 +65,7 @@ The app runs on Cloudflare Workers with a D1 database (the free plan is enough f
 1. Sign in: `npx wrangler login`
 2. Create the database: `npx wrangler d1 create tree-app`. Paste the `database_id` it prints into `wrangler.jsonc`.
 3. Create the tables: `npm run db:remote`
+   and the photo storage: `npx wrangler r2 bucket create tree-app-photos`
 4. Pick a setup code only you know: `npx wrangler secret put SETUP_KEY`. Online, the app refuses to be set up without one, so nobody else can claim the owner account first.
 5. Publish: `npm run deploy`. Open the address it prints and set up the company (it asks for the setup code).
 
@@ -88,6 +90,8 @@ If you both changed the same lines, Git stops and asks which version to keep.
 - `src/`: the server (Cloudflare Worker): sign-in, permissions, and saving. Every rule about who can see or change what is checked here, not only in the app.
 - `migrations/`: the database tables.
 - `tests/api.test.mjs`: end-to-end checks of sign-in, roles, saving, clocking and import.
+
+Photos are shrunk on the phone before they're sent (about 1600 pixels, usually 200–400 KB) and kept in Cloudflare R2, with a small copy for the grids. Only signed-in people can see them.
 
 Phones keep a copy of the data, so screens open instantly. Changes reach everyone within 30 seconds, or right away when the app comes back to the front.
 

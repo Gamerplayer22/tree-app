@@ -18,5 +18,7 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Job and client photos. Before the first deploy: `npx wrangler r2 bucket create tree-app-photos`.
+  "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "tree-app-photos" }],
   "observability": { "enabled": true }
 }

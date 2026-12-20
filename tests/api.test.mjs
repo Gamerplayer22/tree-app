@@ -9,11 +9,13 @@ const results = [];
 function client() {
   let cookie = '';
   return async function call(method, path, body) {
+    const form = body instanceof FormData;
     const res = await fetch(`${BASE}/api/${path}`, {
       method,
-      headers: { 'x-app': '1', ...(body ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
+      headers: { 'x-app': '1', ...(body && !form ? { 'content-type': 'application/json' } : {}), ...(cookie ? { cookie } : {}) },
+      body: form ? body : body ? JSON.stringify(body) : undefined,
     });
+    if (!(res.headers.get('content-type') || '').includes('json')) return { status: res.status, data: null, bytes: (await res.arrayBuffer()).byteLength };
     const set = res.headers.get('set-cookie');
     if (set) cookie = set.split(';')[0];
     let data = null;
@@ -234,6 +236,45 @@ await step('importing again keeps deletions and paid invoices', async () => {
   const s = await owner('GET', 'sync?since=0');
   assert.equal(s.data.data.invoices.find((i) => i.id === 'cp-inv-1').status, 'paid');
   assert.equal(s.data.data.jobs.some((j) => j.id === 'cp-job-ok'), false);
+});
+
+const jpeg = () => new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9])], { type: 'image/jpeg' });
+const photoForm = (owner, ownerId) => {
+  const f = new FormData();
+  f.set('owner', owner);
+  f.set('owner_id', ownerId);
+  f.set('full', jpeg(), 'photo.jpg');
+  f.set('thumb', jpeg(), 'thumb.jpg');
+  f.set('w', '1600');
+  f.set('h', '1200');
+  return f;
+};
+let crewPhoto = '';
+
+await step('crew adds a photo to their own job, not to others', async () => {
+  const ok = await crew('POST', 'photos', photoForm('jobs', ids.job));
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  crewPhoto = ok.data.rows.photos[0].id;
+  assert.equal(ok.data.rows.photos[0].client_id, ids.client, 'photo is linked to the client too');
+  const other = await crew('POST', 'photos', photoForm('jobs', 'cp-job-1'));
+  assert.equal(other.status, 403);
+  const toClient = await crew('POST', 'photos', photoForm('clients', ids.client));
+  assert.equal(toClient.status, 403);
+});
+
+await step('photos are served to signed-in people only', async () => {
+  const pic = await owner('GET', `photo/${crewPhoto}/t`);
+  assert.equal(pic.status, 200);
+  assert.ok(pic.bytes > 0);
+  assert.equal((await stranger('GET', `photo/${crewPhoto}/f`)).status, 401);
+});
+
+await step('only the office or the photographer can delete a photo', async () => {
+  const mine = await owner('POST', 'photos', photoForm('clients', ids.client));
+  const ownerPhoto = mine.data.rows.photos[0].id;
+  assert.equal((await crew('POST', 'save', { ops: [{ t: 'photos', id: ownerPhoto, del: true }] })).status, 403);
+  assert.equal((await crew('POST', 'save', { ops: [{ t: 'photos', id: crewPhoto, del: true }] })).status, 200);
+  assert.equal((await owner('GET', `photo/${crewPhoto}/f`)).status, 404, 'deleted photos are gone');
 });
 
 await step('turning a person off signs them out', async () => {

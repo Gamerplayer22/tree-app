@@ -3,7 +3,7 @@ import {
   sessionUser, createSession, endSession, sessionCookie, hashPassword, checkPassword,
   passwordProblem, throttled, noteFailure, clearFailures, randomId,
 } from './auth.js';
-import { sync, save, clock, importRows, exportAll, meShape, setupStatements, rules, Bad } from './data.js';
+import { sync, save, clock, importRows, exportAll, meShape, setupStatements, rules, Bad, addPhoto, photoFile } from './data.js';
 
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { ...HEADERS, ...headers } });
@@ -41,7 +41,9 @@ async function api(req, env, url) {
   } else if (req.method !== 'GET') {
     return json({ error: 'Not allowed.' }, 405);
   }
-  const body = post ? await readBody(req) : null;
+  // Photo uploads arrive as a form (the picture file), everything else as JSON.
+  const upload = post && path === 'photos';
+  const body = post && !upload ? await readBody(req) : null;
 
   if (path === 'login' && post) return login(req, env, body);
   if (path === 'setup' && post) return setup(req, env, body);
@@ -72,8 +74,20 @@ async function signedIn(req, env, url, path, post, body, user) {
       case 'clock': return json(await clock(env, user, body));
       case 'password': return json(await changePassword(env, user, body));
       case 'import': return json(await importRows(env, user, body));
+      case 'photos': {
+        if (Number(req.headers.get('content-length') || 0) > 5e6) throw new Bad('That picture is too big.', 413);
+        return json(await addPhoto(env, user, await req.formData()));
+      }
     }
   } else {
+    const pic = path.match(/^photo\/([A-Za-z0-9]+)\/([ft])$/);
+    if (pic) {
+      const obj = await photoFile(env, user, pic[1], pic[2]);
+      if (!obj) return new Response('Not found', { status: 404 });
+      return new Response(obj.body, {
+        headers: { 'content-type': obj.httpMetadata?.contentType || 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' },
+      });
+    }
     switch (path) {
       case 'sync': return json(await sync(env, user, Math.max(0, Number(url.searchParams.get('since')) || 0)));
       case 'export': return json(await exportAll(env, user), 200, {

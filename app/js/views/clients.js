@@ -4,12 +4,13 @@ import {
   html, raw, uid, fold, digits, relDay, fmtDay, money, placeLine, placeFull, mapsLink, phoneLink, plural,
 } from '../util.js';
 import {
-  db, save, isOffice, clients, placesOf, jobsOf, invoicesOf, clientStage, clientServices, services, changed,
+  db, save, isOffice, clients, placesOf, jobsOf, invoicesOf, clientStage, clientServices, services, changed, photosOfClient,
 } from '../store.js';
 import {
   openSheet, closeSheet, busy, toast, confirmBox, stageDot, svcDot, jobLabel, empty, ic, STAGE, go,
 } from '../ui.js';
 import { geocode } from '../geo.js';
+import { photoGrid } from '../photos.js';
 import { payState, payLabel } from './job.js';
 
 const ui = { q: '', stage: '', service: '', inactive: false, limit: 60, past: false };
@@ -194,6 +195,11 @@ function clientRecord(c) {
       <h3><button class="link" type="button" data-act="toggle-past" aria-expanded="${ui.past}">Past jobs <span class="count">${past.length}</span> ${ic(ui.past ? 'up' : 'down', 16)}</button></h3>
       ${ui.past ? html`<ul class="rows">${past.map(jobRow)}</ul>` : ''}
     </section>` : ''}
+    <section class="block">
+      <h3>Photos ${photosOfClient(c.id).length ? html`<span class="count">${photosOfClient(c.id).length}</span>` : ''}</h3>
+      ${photoGrid(photosOfClient(c.id), { owner: 'clients', ownerId: c.id, canAdd: office, labels: true })}
+      ${office ? html`<p class="muted small">Add house or tree photos here. Photos added to a job show up here too.</p>` : ''}
+    </section>
     ${office && invs.length ? html`<section class="block">
       <h3>Invoices <span class="count">${invs.length}</span></h3>
       <ul class="rows">${invs.map((i) => html`<li data-key="${i.id}"><button class="row-btn" type="button" data-act="open-invoice" data-id="${i.id}">${ic('invoice', 18)}

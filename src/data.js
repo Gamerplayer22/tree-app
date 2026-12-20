@@ -9,7 +9,7 @@ export class Bad extends Error {
   }
 }
 
-export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times'];
+export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos'];
 export const JOB_STATUS = ['request', 'estimate', 'scheduled', 'in_progress', 'done', 'canceled'];
 const JSON_COLS = { clients: ['tags'], crews: ['members'], jobs: ['items', 'people'], invoices: ['items'] };
 const OFFICE = ['owner', 'supervisor'];
@@ -108,11 +108,12 @@ const RULES = {
     status: oneOf('unpaid', 'paid', 'void'), paid: date(), paid_how: str(40), notes: str(2000),
   },
   times: { user_id: id(), job_id: id(true), start: int(0, 1e14), end: int(0, 1e14, true), note: str(500) },
+  photos: { note: str(300) },
 };
 
 const REQUIRED = {
   users: ['username', 'name', 'role'], services: ['name', 'color'], crews: ['name'], clients: ['name'],
-  places: ['client_id'], jobs: ['client_id'], invoices: ['client_id', 'issued'], times: ['user_id', 'start'],
+  places: ['client_id'], jobs: ['client_id'], invoices: ['client_id', 'issued'], times: ['user_id', 'start'], photos: [],
 };
 
 const SETTINGS = {
@@ -215,6 +216,11 @@ function permit(user, t, action, existing, set, rowId) {
     if (self && action === 'del') throw new Bad('You can’t delete your own account.', 403);
     return;
   }
+  if (t === 'photos') {
+    if (action === 'add') throw new Bad('Add photos with the Add photos button.', 403);
+    if (role !== 'crew' || existing?.by === user.id) return;
+    throw new Bad('Only the office or whoever took a photo can change it.', 403);
+  }
   if (role === 'owner') return;
   if (role === 'supervisor') {
     if (['clients', 'places', 'jobs', 'invoices', 'times'].includes(t)) return;
@@ -240,6 +246,7 @@ export async function save(env, user, ops) {
   const stmts = [db.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'")];
   const touched = {};
   const touch = (t, rowId) => (touched[t] ||= new Set()).add(rowId);
+  const gone = [];
   let settingsTouched = false;
 
   for (const op of ops) {
@@ -261,6 +268,7 @@ export async function save(env, user, ops) {
 
     if (op.del) {
       permit(user, t, 'del', existing, {}, rowId);
+      if (t === 'photos') gone.push(rowId);
       stmts.push(...(await deleteStatements(db, t, rowId)));
       touch(t, rowId);
       continue;
@@ -324,6 +332,7 @@ export async function save(env, user, ops) {
     if (/UNIQUE/.test(String(err?.message))) throw new Bad('That username is already taken.', 409);
     throw err;
   }
+  if (gone.length && env.PHOTOS) await env.PHOTOS.delete(gone.flatMap((pid) => [`f/${pid}`, `t/${pid}`])).catch(() => {});
   return readBack(db, user, touched, settingsTouched);
 }
 
@@ -334,10 +343,12 @@ async function deleteStatements(db, t, rowId) {
     if (n) throw new Bad('This client has invoices, so it can’t be deleted. Mark the client inactive instead.');
     out.push(db.prepare(`UPDATE places SET deleted = 1, rev = ${REV} WHERE client_id = ? AND deleted = 0`).bind(rowId));
     out.push(db.prepare(`UPDATE jobs SET deleted = 1, rev = ${REV} WHERE client_id = ? AND deleted = 0`).bind(rowId));
+    out.push(db.prepare(`UPDATE photos SET deleted = 1, rev = ${REV} WHERE client_id = ? AND deleted = 0`).bind(rowId));
   }
   if (t === 'jobs') {
     const n = await db.prepare('SELECT COUNT(*) AS n FROM invoices WHERE job_id = ? AND deleted = 0').bind(rowId).first('n');
     if (n) throw new Bad('This job has an invoice. Delete or void the invoice first.');
+    out.push(db.prepare(`UPDATE photos SET deleted = 1, rev = ${REV} WHERE owner_id = ? AND deleted = 0`).bind(rowId));
   }
   if (t === 'users') {
     out.push(db.prepare('UPDATE users SET active = 0 WHERE id = ?').bind(rowId));
@@ -359,6 +370,43 @@ async function readBack(db, user, touched, settingsTouched) {
   }
   const rev = await db.prepare("SELECT v FROM meta WHERE k = 'rev'").first('v');
   return { rev, rows };
+}
+
+// ---- photos: upload (shrunk on the phone first) and view -------------------
+const IMAGE = /^image\/(jpeg|webp|png)$/;
+
+export async function addPhoto(env, user, form) {
+  if (!env.PHOTOS) throw new Bad('Photo storage isn’t set up yet. See the README (R2 bucket).', 503);
+  const owner = form.get('owner');
+  const ownerId = id()(form.get('owner_id'));
+  if (owner !== 'jobs' && owner !== 'clients') throw new Bad('Add photos to a job or a client.');
+  const row = await env.DB.prepare(`SELECT * FROM ${owner} WHERE id = ? AND deleted = 0`).bind(ownerId).first();
+  if (!row) throw new Bad('That was removed. Refresh and try again.', 404);
+  if (user.role === 'crew' && !(owner === 'jobs' && parse(row.people, []).includes(user.id))) {
+    throw new Bad('You can add photos to your own jobs.', 403);
+  }
+  const full = form.get('full');
+  const thumb = form.get('thumb');
+  if (!(full instanceof File) || !(thumb instanceof File)) throw new Bad('No picture came through. Try again.');
+  if (!IMAGE.test(full.type) || !IMAGE.test(thumb.type)) throw new Bad('Use a JPG, PNG or WebP picture.');
+  if (full.size > 4e6 || thumb.size > 4e5) throw new Bad('That picture is too big.', 413);
+  const photoId = randomId();
+  await env.PHOTOS.put(`f/${photoId}`, full.stream(), { httpMetadata: { contentType: full.type } });
+  await env.PHOTOS.put(`t/${photoId}`, thumb.stream(), { httpMetadata: { contentType: thumb.type } });
+  const n = (v) => Math.max(0, Math.min(20000, Math.round(Number(v) || 0)));
+  await env.DB.batch([
+    env.DB.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'"),
+    env.DB.prepare(`INSERT INTO photos (id, owner, owner_id, client_id, w, h, size, note, by, created, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${REV})`)
+      .bind(photoId, owner, ownerId, owner === 'jobs' ? row.client_id : row.id, n(form.get('w')), n(form.get('h')), full.size, str(300)(form.get('note')), user.id, Date.now()),
+  ]);
+  return readBack(env.DB, user, { photos: new Set([photoId]) });
+}
+
+export async function photoFile(env, user, photoId, size) {
+  if (!env.PHOTOS || !/^[A-Za-z0-9]{6,40}$/.test(photoId) || !['f', 't'].includes(size)) return null;
+  const row = await env.DB.prepare('SELECT id FROM photos WHERE id = ? AND deleted = 0').bind(photoId).first();
+  if (!row) return null;
+  return env.PHOTOS.get(`${size}/${photoId}`);
 }
 
 // ---- clock in / out (the server's clock decides the time) ------------------

@@ -6,9 +6,10 @@ import {
   placeLine, mapsLink, phoneLink, fold,
 } from '../util.js';
 import {
-  db, state, save, isOffice, services, team, crews, clients, placesOf, invoicesOfJob, placeOfJob, userName, isMine,
+  db, state, save, isOffice, services, team, crews, clients, placesOf, invoicesOfJob, placeOfJob, userName, isMine, photosOf,
 } from '../store.js';
 import { openSheet, closeSheet, busy, toast, confirmBox, jobLabel, svcDot, people, avatar, ic, empty, sheetTop } from '../ui.js';
+import { photoGrid } from '../photos.js';
 
 const STEPS = [
   ['request', 'Request'],
@@ -75,8 +76,9 @@ function jobSheet(id, prefill = {}) {
     clientQ: '',
     repeat: { every: 0, times: 6 },
     noteDraft: null,
-    wide: false,
   };
+  // Viewing a job uses the big window (two columns); editing uses a narrower one.
+  s.wide = () => !s.editing;
   const job = () => (s.id ? db.jobs.get(s.id) : null);
 
   s.title = () => {
@@ -325,6 +327,7 @@ function viewJob(s, job) {
     <p class="job-when">${jobLabel(job)}${job.date ? html` · <b>${relDay(job.date)}</b>${job.time ? ` · ${fmtTime(job.time)}` : ''}${job.hours ? ` · ${job.hours} h` : ''}` : ''}</p>
     ${nextAction(job)}
 
+    <div class="job-cols">
     <section class="facts">
       <div class="fact">
         <span class="fact-k">Client</span>
@@ -354,6 +357,7 @@ function viewJob(s, job) {
       </div>
     </section>
 
+    <div class="job-side-col">
     <section class="block">
       <h3>${office ? 'Work and price' : 'Work'}</h3>
       ${(job.items || []).length ? html`<table class="items">
@@ -369,12 +373,19 @@ function viewJob(s, job) {
       ${job.est_sent && office ? html`<p class="muted small">Estimate sent ${relDay(job.est_sent)}</p>` : ''}
     </section>
 
+    <section class="block">
+      <h3>Photos ${photosOf(job.id).length ? html`<span class="count">${photosOf(job.id).length}</span>` : ''}</h3>
+      ${photoGrid(photosOf(job.id), { owner: 'jobs', ownerId: job.id, canAdd: office || isMine(job) })}
+    </section>
+
     ${office && inv.length ? html`<section class="block">
       <h3>Invoice</h3>
       ${inv.map((i) => html`<button class="row-btn" type="button" data-act="open-invoice" data-id="${i.id}">
         ${ic('invoice', 18)}<span class="grow"><b>Invoice ${docNo(i.no)}</b> <span class="muted">${fmtDay(i.issued)}</span></span>
         <span class="pay pay-${payState(i)}">${payLabel(i)}</span><b>${money(i.total)}</b></button>`)}
     </section>` : ''}
+    </div>
+    </div>
   `;
 }
 
