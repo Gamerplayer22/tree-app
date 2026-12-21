@@ -5,9 +5,10 @@ import {
 } from '../util.js';
 import {
   db, save, isOffice, clients, placesOf, jobsOf, invoicesOf, invoiceBalance, clientStage, clientServices, services, changed, photosOfClient,
+ isLead,
 } from '../store.js';
 import {
-  openSheet, closeSheet, busy, toast, confirmBox, stageDot, svcDot, jobLabel, empty, ic, STAGE, go,
+  openSheet, closeSheet, busy, toast, confirmBox, stageDot, svcDot, jobLabel, empty, ic, STAGE, go, secIcon,
 } from '../ui.js';
 import { geocode } from '../geo.js';
 import { photoGrid } from '../photos.js';
@@ -20,7 +21,7 @@ export default {
   title: (p) => (p.id && db.clients.get(p.id) ? db.clients.get(p.id).name : 'Clients'),
   heading: () => 'Clients',
   count: () => ui.found,
-  actions: () => (isOffice() ? html`<button class="btn primary add" type="button" data-act="new-client" aria-label="New client" title="New client">${ic('addPerson', 22)}<span>New client</span></button>` : ''),
+  actions: () => (isLead() ? html`<button class="btn primary add" type="button" data-act="new-lead" aria-label="New lead" title="New lead">${ic('addPerson', 22)}<span>New lead</span></button>` : isOffice() ? html`<button class="btn primary add" type="button" data-act="new-client" aria-label="New client" title="New client">${ic('addPerson', 22)}<span>New client</span></button>` : ''),
   enter: () => {
     ui.limit = PAGE;
   },
@@ -110,7 +111,7 @@ function list(selected) {
   const found = matches();
   ui.found = found.length;
   const active = [ui.service, ui.stage, ui.inactive].filter(Boolean).length;
-  const counts = { request: 0, process: 0, good: 0 };
+  const counts = { request: 0, estimate: 0, process: 0, good: 0 };
   for (const c of clients()) if (ui.inactive || c.status !== 'inactive') counts[clientStage(c.id)]++;
   return html`<div class="list-tools">
       <label class="search">${ic('search', 18)}
@@ -119,7 +120,7 @@ function list(selected) {
         ${ic('tune', 18)}Filters${active ? ' (' + active + ')' : ''}
       </button>
       <div id="stage-filters" class="chips" role="group" aria-label="Show">
-        ${['request', 'process', 'good'].map((k) => html`<button type="button" class="chip" data-act="stage-filter" data-v="${k}" aria-pressed="${ui.stage === k}">
+        ${['request', 'estimate', 'process', 'good'].map((k) => html`<button type="button" class="chip" data-act="stage-filter" data-v="${k}" aria-pressed="${ui.stage === k}">
           <i class="dot stage-${k}" aria-hidden="true"></i>${STAGE[k].label} <span class="muted">${counts[k]}</span></button>`)}
       </div>
       <div id="service-filters" class="tool-row">
@@ -156,6 +157,9 @@ function clientRecord(c) {
   const jobs = jobsOf(c.id);
   const open = jobs.filter((j) => !['done', 'canceled'].includes(j.status));
   const past = jobs.filter((j) => ['done', 'canceled'].includes(j.status));
+  const history = [...past].sort((a, b) => String(b.done || b.date || '').localeCompare(String(a.done || a.date || '')));
+  const lifetime = office ? past.filter((j) => j.status === 'done').reduce((sum, j) => sum + (j.total || 0), 0) : 0;
+  const since = history.length ? String(history[history.length - 1].done || history[history.length - 1].date || '').slice(0, 4) : '';
   const invs = office ? invoicesOf(c.id) : [];
   const tel = phoneLink(c.phone);
   const svc = [...clientServices(c.id)];
@@ -203,20 +207,25 @@ function clientRecord(c) {
     </section>
 
     <section class="block">
-      <h3>Open jobs <span class="count">${open.length}</span></h3>
+      <h3>${secIcon('schedule', 'green')}Open jobs <span class="count">${open.length}</span></h3>
       ${open.length ? html`<ul class="rows">${open.map(jobRow)}</ul>` : html`<p class="muted">Nothing open.</p>`}
     </section>
-    ${past.length ? html`<section class="block">
-      <h3><button class="link" type="button" data-act="toggle-past" aria-expanded="${ui.past}">Past jobs <span class="count">${past.length}</span> ${ic(ui.past ? 'up' : 'down', 16)}</button></h3>
-      ${ui.past ? html`<ul class="rows">${past.map(jobRow)}</ul>` : ''}
-    </section>` : ''}
+    <section class="block job-history">
+      <h3>${secIcon('done', 'gray')}Job history <span class="count">${past.length}</span></h3>
+      ${office && lifetime ? html`<p class="muted small">${money(lifetime)} of finished work${since ? ` since ${since}` : ''}</p>` : ''}
+      ${past.length ? html`<ul class="rows">${(ui.past ? history : history.slice(0, 5)).map((j) => html`<li data-key="${j.id}"><button class="row-btn" type="button" data-act="job" data-id="${j.id}">${svcDot(j.service_id)}
+        <span class="grow"><b>${j.title || db.services.get(j.service_id)?.name || 'Job'}</b><span class="muted">${j.status === 'done' ? `Done ${fmtDay(j.done || j.date, { month: 'short', day: 'numeric', year: 'numeric' })}` : 'Canceled'}${j.no ? ` · ${docNo(j.no)}` : ''}${(j.people || []).length ? ` · ${(j.people || []).map((id) => db.users.get(id)?.name.split(' ')[0]).filter(Boolean).join(', ')}` : ''}</span></span>
+        <span class="row-meta"><span class="state state-${j.status}">${jobLabel(j)}</span>${office && j.total ? html`<small>${money(j.total)}</small>` : ''}</span></button></li>`)}</ul>
+        ${history.length > 5 ? html`<button class="link more" type="button" data-act="toggle-past" aria-expanded="${ui.past}">${ui.past ? 'Show less' : `View all ${history.length}`}</button>` : ''}`
+      : html`<p class="muted">No finished jobs yet.</p>`}
+    </section>
     <section class="block">
-      <h3>Photos ${photosOfClient(c.id).length ? html`<span class="count">${photosOfClient(c.id).length}</span>` : ''}</h3>
+      <h3>${secIcon('camera', 'blue')}Photos ${photosOfClient(c.id).length ? html`<span class="count">${photosOfClient(c.id).length}</span>` : ''}</h3>
       ${photoGrid(photosOfClient(c.id), { owner: 'clients', ownerId: c.id, canAdd: office, labels: true })}
       ${office ? html`<p class="muted small">Add house or tree photos here. Photos added to a job show up here too.</p>` : ''}
     </section>
     ${office && invs.length ? html`<section class="block">
-      <h3>Invoices <span class="count">${invs.length}</span></h3>
+      <h3>${secIcon('invoice', 'amber')}Invoices <span class="count">${invs.length}</span></h3>
       <ul class="rows">${invs.map((i) => html`<li data-key="${i.id}"><button class="row-btn" type="button" data-act="open-invoice" data-id="${i.id}">
         <span class="grow"><b>${docNo(i.no)}</b><span class="muted">${fmtDay(i.issued)}</span></span>
         <span class="row-meta"><span class="pay pay-${payState(i)}">${payLabel(i)}</span><small>${money(invoiceBalance(i) || i.total)}</small></span></button></li>`)}</ul>

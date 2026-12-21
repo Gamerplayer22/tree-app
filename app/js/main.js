@@ -213,6 +213,7 @@ const GLOBAL = {
   'job-note': (el) => openJob(el.dataset.id, true),
   'new-job': (el) => newJob({ client_id: el.dataset.client || '', date: el.dataset.date || '', service_id: el.dataset.service || '' }),
   go: (el) => go(el.dataset.href),
+  'new-lead': async () => (await import('./views/lead.js')).newLead(),
   clock: (el) => clockAction(el),
   'clock-out': (el) => busy(el, async () => {
     await clock('out');

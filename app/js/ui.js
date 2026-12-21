@@ -210,13 +210,14 @@ export async function busy(button, task) {
 
 // ---- shared pieces ----
 export const STAGE = {
-  request: { label: 'Request', hint: 'New request or estimate waiting' },
-  process: { label: 'In process', hint: 'Approved, scheduled, being worked or waiting on payment' },
-  good: { label: 'All good', hint: 'Nothing open' },
+  request: { label: 'Lead', hint: 'New request: needs an estimate' },
+  estimate: { label: 'Estimate sent', hint: 'Estimate sent: waiting for the client to approve' },
+  process: { label: 'Active', hint: 'Approved work: scheduled, being worked, or waiting on payment' },
+  good: { label: 'Customer', hint: 'Nothing open right now' },
 };
 
 export const JOB_LABEL = {
-  request: 'Needs estimate',
+  request: 'Lead',
   estimate: 'Estimate sent',
   scheduled: 'Scheduled',
   in_progress: 'Working',
@@ -249,7 +250,7 @@ export const empty = (title, text = '', action = '') => html`<div class="empty">
 
 export const ic = (name, size) => raw(icon(name, size));
 
-export const roleName = (r) => ({ owner: 'Owner', supervisor: 'Supervisor', crew: 'Crew' })[r] || r;
+export const roleName = (r) => ({ owner: 'Owner', supervisor: 'Supervisor', lead: 'Crew lead', crew: 'Crew' })[r] || r;
 
 // Go to a screen (closing any open sheet). Same address again re-opens it.
 export function go(hash) {
@@ -257,3 +258,6 @@ export function go(hash) {
   if (location.hash === hash || (hash === '#/' && !location.hash)) window.dispatchEvent(new HashChangeEvent('hashchange'));
   else location.hash = hash;
 }
+
+// A small colored square with an icon that marks what a card is about (jobs, estimates, invoices…).
+export const secIcon = (name, tone = 'green') => html`<span class="sec-ic tone-${tone}" aria-hidden="true">${raw(icon(name, 18))}</span>`;

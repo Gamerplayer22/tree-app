@@ -16,9 +16,25 @@ a username and password, as **owner**, **supervisor** or **crew**.
 
 Who can do what:
 
-- **Owner:** everything.
-- **Supervisor:** clients, jobs, the schedule, estimates, invoices, stats and hours.
-- **Crew:** their schedule, clocking in and out, starting and finishing their own jobs, and notes. Crews never see prices.
+| | Owner | Supervisor | Crew lead | Crew |
+|---|:-:|:-:|:-:|:-:|
+| Today's jobs, clock in/out, directions, call, "On my way" text | ✓ | ✓ | ✓ | ✓ |
+| Start and finish jobs, add notes and photos | any job | any job | any job | their jobs |
+| See the whole team's schedule and map | ✓ | ✓ | ✓ | |
+| Add a new lead from the field | ✓ | ✓ | ✓ | |
+| Clients, estimates, prices, scheduling, invoices | ✓ | ✓ | | |
+| Stats and hours for everyone | ✓ | ✓ | | |
+| Reset passwords for crew and crew leads | ✓ | ✓ | | |
+| Team, roles, company settings, services, import and backup | ✓ | | | |
+
+Crew and crew leads never see prices, invoices or company money. The same table
+is in the app under **Settings → Team and crews**.
+
+Work moves through four stages, named the way ArboStar and Jobber do:
+**Lead** (new request, needs an estimate) → **Estimate sent** (waiting for the
+client) → **Active** (approved, scheduled, being worked or waiting on payment)
+→ **Customer** (nothing open). Map pins and client statuses use these colors:
+red, purple, orange and green.
 
 ## Employee accounts
 
@@ -29,7 +45,13 @@ the person before selecting **Review**, then set their username, role and
 password. Give the employee their sign-in details privately. **Dismiss**
 removes a request. **Add employee** creates an account without a request.
 
-This change requires migration 0003. Apply local migrations with
+**Forgot password?** on the sign-in screen asks for a new password. The request
+shows up for the owner and supervisors in **Settings → Team and crews** (and on
+Home). The owner can reset anyone; a supervisor can reset crew and crew leads.
+Setting the new password signs that person out everywhere and clears the request.
+The answer on the sign-in screen is the same whether or not the username exists.
+
+These changes require migrations 0003, 0005 and 0006. Apply local migrations with
 `npm run db:local` when updating an existing checkout. Apply remote migrations
 before deploying the updated Worker.
 
@@ -106,7 +128,9 @@ Run `npm run deploy` again to publish changes. Run `npm run db:remote` when a ne
 
 Both of you work on your own computer and share changes through GitHub:
 
-1. Before you start: `git pull` (get your partner's changes).
+1. Before you start: `git pull` (get your partner's changes). If the pull added
+   files in `migrations/` or changed `package.json`, run `npm install` and
+   `npm run db:local` once.
 2. Make your changes and try them with `npm run dev`.
 3. Save them: `git add -A` then `git commit -m "What you changed"`.
 4. Share them: `git push`.

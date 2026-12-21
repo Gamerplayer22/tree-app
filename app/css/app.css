@@ -161,6 +161,7 @@ input::placeholder, textarea::placeholder { color: #8b958f; }
 .dot.stage-request, .stage-request i { --c: var(--req); }
 .dot.stage-process, .stage-process i { --c: var(--proc); }
 .dot.stage-good, .stage-good i { --c: var(--good); }
+.dot.stage-estimate, .stage-estimate i { --c: #8a5cc7; }
 .stage { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
 .stage i { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
 .svc { display: inline-flex; align-items: center; gap: 6px; }
@@ -701,6 +702,11 @@ dialog.confirm form { display: grid; gap: 14px; }
 .sign { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; margin-top: 26px; }
 .sign span { border-top: 1px solid #222; padding-top: 4px; color: #555; }
 .thanks { font-weight: 600; }
+.doc-photos h2 { font-size: .75rem; color: #555; font-weight: 600; margin-bottom: 8px; }
+.doc-photo-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.doc-photo-grid figure { margin: 0; break-inside: avoid; }
+.doc-photo-grid img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 4px; display: block; }
+.doc-photo-grid figcaption { font-size: .75rem; color: #555; margin-top: 3px; }
 .stats-mini { display: flex; gap: 28px; }
 .stats-mini dt { color: var(--ink-2); font-size: .85rem; }
 .stats-mini dd { font-weight: 600; font-size: 1.2rem; font-variant-numeric: tabular-nums; }
@@ -1572,12 +1578,13 @@ html body :is(.dir .chip, .stats-bar .chip, .quick .chip, .job-form .chip)[aria-
   html body .wday .wday-head { padding: 14px 2px 10px; }
   html body .wday :is(.wday-name, .wday-num) { font-size: var(--t-sec); font-weight: 650; color: var(--ink); letter-spacing: -.02em; }
   html body .field-tools { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
-  html body .field-tools .link { min-height: 46px; justify-content: center; font-size: .95rem; }
+  html body .field-tools .link { min-height: 46px; justify-content: center; font-size: .875rem; gap: 5px; white-space: nowrap; padding-inline: 4px; }
+  html body .field-tools .link svg { width: 16px; height: 16px; }
 }
 
 /* ==== Stats: same switch, same flat figures, same flat sections as Home ==== */
 .stats .seg.stats-tabs { max-width: 440px; }
-@media screen and (max-width: 420px) { .stats .seg.seg-row[role=tablist] button { padding: 0 2px; font-size: .84rem; } }
+@media screen and (max-width: 420px) { html body .stats .seg.seg-row[role=tablist] button { padding: 0 1px; font-size: .78rem; letter-spacing: -.01em; } }
 .stats .seg.seg-row[role=tablist] button { min-height: 40px; padding: 0 6px; font-size: .875rem; }
 .stats .stats-bar { gap: 10px 16px; }
 .tiles { gap: 0; border-block: 1px solid var(--line); margin-bottom: 8px; }
@@ -1639,6 +1646,219 @@ html body .auth-card { width: min(440px, 100%); flex: 1; gap: 18px; align-conten
   html body .pool { padding: 0; }
   html body .pool h3, html body .pool > p { padding: 0 2px; }
 }
+
+/* ==== GROUPED CARDS — every section is its own white card on a warm page (phone and laptop) ====
+   Page #f3f1ec · card white, 1px #e6e1d8, 18px corners · card header: colored icon, title, count, action.
+   Records stay rows inside a card. Controls on the page are white; controls inside a card are gray. */
+:root { --page: #f3f1ec; --card-line: #e6e1d8; --card-r: 18px; --card-shadow: 0 1px 2px rgba(45, 35, 15, .05); --t-sec: 1.0625rem; }
+html body, html body .main { background: var(--page); }
+.sec-ic { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; flex: none; }
+.sec-ic svg { width: 18px; height: 18px; }
+.tone-green { background: #e2f1e9; color: #15694b; }
+.tone-violet { background: #eee8fa; color: #6a45a4; }
+.tone-amber { background: #fcefd6; color: #925708; }
+.tone-blue { background: #e5edfa; color: #2b5ca4; }
+.tone-gray { background: #edeae4; color: #5f625d; }
+.tone-red { background: #fbe6e4; color: #b3261e; }
+/* map: Status | Service switch at the start of the chip row */
+.map-mode { display: inline-flex; flex: none; padding: 3px; gap: 2px; border-radius: 999px; background: #fff; box-shadow: 0 1px 3px rgba(16, 24, 20, .2); }
+.map-mode button { border: 0; background: none; min-height: 30px; padding: 0 12px; border-radius: 999px; font-size: .85rem; font-weight: 600; color: var(--ink-2); }
+.map-mode button[aria-pressed="true"] { background: #103d35; color: #fff; }
+.map-chips .map-reset { color: var(--brand-ink); }
+.map-chips .map-reset svg { width: 15px; height: 15px; }
+
+/* the card */
+html body :is(.agenda, .home-grid .panel, .field-day .job-card, .set-body .panel, .stat-grid .panel, .client-list, .record .facts, .record .block, .wday, .month, .day-panel, .pool, .tiles, .day-stats, .mm-map .mm-panel, .mm-map .mm-metrics, .settings.at-root .set-list, .week-picker) {
+  background: #fff; border: 1px solid var(--card-line); border-radius: var(--card-r); box-shadow: var(--card-shadow); overflow: hidden;
+}
+/* card header */
+html body :is(.agenda, .home-grid .panel, .set-body .panel, .stat-grid .panel, .day-panel) > .panel-head,
+html body .record .block > h3 {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap;
+  margin: 0; padding: 12px 16px; min-height: 56px; border-bottom: 1px solid var(--line); background: #fff;
+}
+html body :is(.panel-head h2, .record .block > h3, .record .block > h3 .link) { display: flex; align-items: center; gap: 10px; font-size: var(--t-sec); }
+html body .record .block > h3 { justify-content: flex-start; }
+html body .record .block > h3 .link { font-weight: 650; }
+html body .panel-head h2 .count, html body .block h3 .count { font-weight: 500; }
+/* rows inside cards */
+html body :is(.agenda, .panel, .client-list, .record .block, .day-panel, .pool) .rows > li { border-bottom: 1px solid var(--line); border-top: 0; }
+html body :is(.agenda, .panel, .client-list, .record .block, .day-panel, .pool) .rows > li:last-child { border-bottom: 0; }
+html body :is(.panel, .record .block, .day-panel) :is(.row-btn, .request-row) { padding-left: 16px; padding-right: 16px; }
+html body .row-split { padding-right: 12px; }
+html body .client-list li { border-bottom: 1px solid var(--line); }
+html body .client-list li:last-child { border-bottom: 0; }
+html body :is(.client-row, .dir-list .client-row) { padding-left: 16px; padding-right: 12px; }
+html body .dir-list .client-list li { padding-right: 8px; }
+html body :is(.panel, .record .block) > :is(p.muted, .muted, .empty, .big-num, .sec-note) { padding: 12px 16px; margin: 0; }
+html body .home-grid .panel > .big-num + .muted { padding-top: 0; }
+html body .list-sec .more, html body .panel > .more { display: flex; width: 100%; margin: 0; padding: 0 16px; min-height: 50px; align-items: center; border-top: 1px solid var(--line); font-weight: 600; }
+html body .panel > .btn.wide, html body .dir-list > .btn.wide { margin: 12px 0 0; background: #fff; border: 1px solid var(--card-line); }
+
+/* Home jobs card */
+html body .agenda .job-card { border: 0; }
+html body .agenda .job-card + .job-card { border-top: 1px solid var(--line); }
+html body .agenda .job-open { padding-left: 16px; padding-right: 16px; }
+html body .agenda .empty { padding: 28px 16px; }
+html body .agenda > .panel-head .day-filters { margin: 0; flex: 1 1 100%; max-width: none; }
+html body .agenda-labels { background: #faf8f5; padding-left: 16px; padding-right: 16px; }
+html body .day-main, html body .home-grid .stack { gap: 14px; }
+html body .day-stats { border: 1px solid var(--card-line); }
+
+/* crew: one card per job */
+html body .field-day .job-list { display: grid; gap: 12px; }
+html body .field-day .job-card { padding: 0; border-bottom: 1px solid var(--card-line); }
+html body .field-day .job-open { padding: 16px 16px 8px; }
+html body .field-day .site-info { margin: 4px 16px 12px; }
+html body .field-day .job-acts { padding: 0 16px 10px; }
+html body .field-day .field-tools { padding: 0 16px 16px; }
+html body .leg { border: 0; justify-content: center; padding: 0; margin: -4px 0; }
+
+/* client record */
+html body .record { background: transparent; border: 0; padding: 0; gap: 14px; box-shadow: none; }
+html body .rec-head { border-bottom: 0; padding-bottom: 0; }
+html body .record .facts { padding: 16px; gap: 16px; }
+html body .record .block { gap: 0; padding: 0; border-top: 1px solid var(--card-line); }
+html body .record .block > :not(h3):not(.rows):not(p) { margin: 12px 16px; }
+html body .record .block .rows { border: 0; border-radius: 0; }
+
+/* Clients list: card under the page-colored search bar */
+html body .list-tools { background: var(--page); }
+html body .list-tools .search :is(input[type=search], select) { background-color: #fff; border: 1px solid var(--card-line); border-right: 0; }
+html body .list-tools .search:last-child select { border-right: 1px solid var(--card-line); }
+html body .list-tools .filter-toggle { background: #fff; border: 1px solid var(--card-line); border-left: 0; }
+html body .list-tools .filter-toggle:hover { background: #faf8f5; }
+html body .list-tools .chip, html body .dir .chip { background: #fff; border: 1px solid var(--card-line); }
+html body .list-tools .chip[aria-pressed="true"], html body .dir .chip[aria-pressed="true"] { background: var(--brand-soft); border-color: #b9dcc9; }
+html body .list-tools .tool-row select { background-color: #fff; border: 1px solid var(--card-line); }
+
+/* controls sitting on the page: white */
+html body :is(.seg.seg-row, .home-grid .day-filters) { background: #fff; border: 1px solid var(--card-line); }
+html body .agenda .day-filters { background: var(--fill); border: 0; }
+html body .seg.seg-row button[aria-pressed="true"] { background: var(--brand-soft); color: var(--brand-ink); box-shadow: none; }
+html body .agenda .day-filters button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 2px #18211d1f; }
+html body .day-step .btn.sm, html body .sched-bar .day-step .btn.sm { background: #fff; border: 1px solid var(--card-line); }
+
+/* Schedule */
+html body .week-picker { padding: 6px; }
+html body .wday-head { background: #fff; }
+html body .day-panel .day-jobs { padding: 0; }
+html body .month { border-radius: var(--card-r); }
+
+/* Stats */
+html body .tiles { margin-bottom: 14px; }
+html body .stat-grid { gap: 14px; }
+html body .stat-grid .panel > :is(.hbars, .cols) { padding: 14px 16px; }
+html body .stat-grid .panel .table :is(th, td) { padding-left: 16px; padding-right: 16px; }
+html body .mm-map .mm-head { padding: 14px 16px 0; }
+html body .mm-map .mm-flow { margin-left: 16px; margin-right: 16px; }
+html body .mm-map .mm-ages { padding: 4px 10px 10px; }
+html body .mm-map .mm-chart-note { padding: 6px 16px 14px; }
+html body .mm-map .mm-categories { padding: 0 10px 12px; }
+html body .mm-map .mm-categories .mm-head { padding: 14px 6px 4px; }
+html body .mm-map .mm-foot { margin: 0; border-radius: 0; border-top: 1px solid var(--line); padding: 10px 16px; }
+html body .mm-map .mm-card:first-child { padding-left: 16px; }
+html body .mm-map .mm-metrics { margin-bottom: 14px; }
+html body .mm-map .mm-grid { gap: 14px; }
+
+/* Settings */
+@media screen and (max-width: 899px) { html body .settings.at-root .set-list { display: block; gap: 0; margin-top: 4px; } }
+@media (min-width: 900px) { html body .set-list { display: none !important; } html body .settings.at-root .set-body { display: block !important; } }
+html body .settings.at-root .set-list li + li .set-row { border-top: 1px solid var(--line); }
+html body .set-row { background: none; border-radius: 0; min-height: 60px; padding: 0 12px 0 14px; }
+html body .set-row > svg:first-child { box-sizing: content-box; width: 18px; height: 18px; padding: 6px; border-radius: 9px; background: var(--brand-soft); color: var(--brand); }
+html body .set-body .panel.narrow { padding: 0 16px 16px; }
+html body .set-body .panel.narrow > .panel-head { margin: 0 -16px 14px; }
+html body .set-body .panel > .panel-head { flex-direction: row; justify-content: space-between; align-items: center; }
+html body .set-body .panel > .panel-head > .muted { flex-basis: 100%; margin: -6px 0 0 40px; }
+html body .set-body .panel + .panel { margin-top: 14px; }
+html body .roles { padding: 14px 16px; margin: 0; }
+
+@media (min-width: 900px) {
+  html body .agenda > .panel-head .day-filters { flex: 0 1 420px; }
+  html body .dir:not(.has-record) .directory-head { background: #faf8f5; border: 1px solid var(--card-line); border-bottom: 1px solid var(--line); border-radius: var(--card-r) var(--card-r) 0 0; padding-left: 16px; padding-right: 16px; }
+  html body .dir:not(.has-record) .client-list { border-top: 0; border-radius: 0 0 var(--card-r) var(--card-r); }
+  html body .dir:not(.has-record) .client-row { padding-left: 16px; padding-right: 16px; }
+  html body .week { border: 0; background: none; box-shadow: none; overflow: visible; gap: 10px; }
+  html body .week > .wday, html body .week > .wday + .wday { border: 1px solid var(--card-line); border-radius: var(--card-r); }
+  html body .week > .wday.is-today { border-color: #a9d3bf; }
+  html body .day-stats > div:first-child { padding-left: 18px; }
+  html body .tiles .tile:first-child { padding-left: 18px; }
+}
+@media screen and (max-width: 899px) {
+  html body .agenda .day-filters button { flex-direction: column; gap: 0; min-height: 46px; padding: 2px; font-size: .8125rem; line-height: 1.15; }
+  html body .agenda .day-filters button span { font-size: .75rem; }
+  html body .wday { padding: 0; gap: 0; }
+  html body .wday .wday-head { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  html body .wday .sj { padding-left: 16px; padding-right: 16px; border-top: 0; }
+  html body .wday .sj:last-child { border-bottom: 0; }
+  html body .wday-add { margin: 10px 16px 14px; }
+  html body .week-empty { padding: 24px 16px; }
+  html body :is(.day-jobs, .pool-jobs) .sj { padding-left: 16px; padding-right: 16px; }
+  html body .pool h3 { padding: 14px 16px 4px; }
+  html body .pool > p { padding: 0 16px 10px; }
+  html body .tiles .tile { padding: 14px 16px; }
+}
+
+/* ==== Clock in: a calm pill in the banner; it turns lime only while you're on the clock ==== */
+html body .account .clock, html body .clock {
+  min-width: 0; min-height: 38px; height: 38px; padding: 0 14px 0 11px; gap: 7px;
+  font-size: .9rem; font-weight: 650; letter-spacing: -.01em; border-radius: 999px;
+  color: #fff; background: rgba(255, 255, 255, .12); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .24);
+}
+html body .account .clock svg { width: 18px; height: 18px; color: #cefa75; }
+html body .account .clock:hover { background: rgba(255, 255, 255, .2); }
+html body .account .clock.on { color: #11382e; background: #cefa75; box-shadow: none; padding-inline: 12px; gap: 6px; font-size: .875rem; }
+html body .account .clock.on small { font-size: .82rem; font-weight: 600; }
+html body .account .clock.on .pulse { width: 7px; height: 7px; }
+@media (min-width: 900px) { html body .account .clock { height: 40px; min-height: 40px; padding-inline: 13px 16px; font-size: .94rem; } }
+
+/* laptop map: search + chips sit at the top of the left panel, list below, map to the right */
+@media (min-width: 900px) {
+  html body .mapview { grid-template-rows: auto minmax(0, 1fr); }
+  html body .map-float { position: relative; inset: auto; grid-column: 1; grid-row: 1; width: auto; padding: 14px 14px 12px; background: #fff; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); z-index: 2; }
+  html body .mapview .map-list { grid-row: 2; padding-top: 0 !important; }
+  html body .mapview .map-wrap { grid-row: 1 / span 2; }
+  html body .map-search { box-shadow: none; background: var(--fill); height: 48px; }
+  html body .map-search:focus-within { box-shadow: 0 0 0 2px var(--brand); background: #fff; }
+  html body .map-chips .chip, html body .map-mode { box-shadow: none; border: 1px solid var(--card-line); }
+  html body .map-chips .chip[aria-pressed=false] { background: #faf8f5; }
+}
+
+/* Clock in: soft light green */
+html body .account .clock { color: #0e3b2c; background: #cdebd9; box-shadow: none; }
+html body .account .clock svg { color: #15694b; }
+html body .account .clock:hover { background: #dff3e7; }
+html body .account .clock.on { color: #0e3b2c; background: #9edbb8; }
+/* Laptop settings: the section menu is a card, the open section beside it */
+@media (min-width: 900px) {
+  html body .settings { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 24px; align-items: start; }
+  html body .set-nav { display: grid; gap: 2px; padding: 8px; background: #fff; border: 1px solid var(--card-line); border-radius: var(--card-r); box-shadow: var(--card-shadow); position: sticky; top: calc(var(--top-h) + 16px); }
+  html body .set-nav a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: 12px; color: var(--ink); font-weight: 550; text-decoration: none; }
+  html body .set-nav a .i { color: var(--ink-2); }
+  html body .set-nav a:hover { background: var(--fill); }
+  html body .set-nav a[aria-current="page"] { background: var(--brand-soft); color: var(--brand-ink); font-weight: 650; box-shadow: none; }
+  html body .set-nav a[aria-current="page"] .i { color: var(--brand); }
+  html body .set-picker { display: none; }
+}
+
+/* sign in links, roles table, read-only rows, export buttons */
+.auth-links { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.auth-links .link { min-height: 44px; font-weight: 600; }
+.row-btn.is-static { cursor: default; }
+.row-btn.is-static:hover, .row-btn.is-static:active { background: transparent; }
+.roles-scroll { overflow-x: auto; }
+html body .roles-table { font-size: .875rem; min-width: 520px; }
+html body .roles-table :is(th, td) { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+html body .roles-table thead th { text-align: center; font-size: .78rem; color: var(--ink-2); background: #faf8f5; }
+html body .roles-table thead th:first-child { background: #faf8f5; }
+html body .roles-table tbody th { font-weight: 550; text-align: left; color: var(--ink); width: 46%; padding-left: 16px; }
+html body .roles-table td { text-align: center; }
+.roles-table .yes { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--brand-soft); color: var(--brand); }
+.roles-table .no { color: #b4b0a8; }
+.roles-table .some { font-size: .78rem; font-weight: 600; color: var(--brand-ink); white-space: nowrap; }
+html body .roles-card > p.muted { padding: 12px 16px; }
+.export-row .btn { flex: 1 1 0; min-width: 110px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

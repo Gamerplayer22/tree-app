@@ -12,6 +12,9 @@ export function showLogin(root, { setup, needsKey, company }, onDone) {
   form.querySelector('[data-request]')?.addEventListener('click', () => {
     showRequest(root, () => showLogin(root, { setup, needsKey, company }, onDone));
   });
+  form.querySelector('[data-forgot]')?.addEventListener('click', () => {
+    showForgot(root, () => showLogin(root, { setup, needsKey, company }, onDone));
+  });
 
   form.addEventListener('click', (e) => {
     const toggle = e.target.closest('[data-show-pass]');
@@ -58,10 +61,52 @@ function loginForm(company) {
       ${passField('Password', 'current-password')}
       <p class="form-error" role="alert"></p>
       <button class="btn primary big" type="submit">Sign in</button>
-      <button class="link request-link" type="button" data-request>Request an account</button>
-      <p class="muted small">Forgot your password? Ask the owner to set a new one.</p>
+      <div class="auth-links">
+        <button class="link" type="button" data-forgot>Forgot password?</button>
+        <button class="link" type="button" data-request>Request an account</button>
+      </div>
     </form>
   </main>`;
+}
+
+// Forgot password: asks the owner or a supervisor to set a new one (they see it in Settings → Team).
+function showForgot(root, back) {
+  root.innerHTML = String(html`<main class="auth">
+    <form class="auth-card">
+      <button class="link" type="button" data-back>${raw(icon('left', 18))} Back to sign in</button>
+      <h1>Forgot your password?</h1>
+      <p class="muted">Enter your username. Your owner or supervisor gets the request, sets a new password and tells you in person.</p>
+      <label class="field"><span>Username</span><input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required></label>
+      <p class="form-error" role="alert"></p>
+      <button class="btn primary big" type="submit">Ask for a new password</button>
+      <p class="muted small">Owners: if you’re locked out, contact whoever set up the app.</p>
+    </form>
+  </main>`);
+  const form = root.querySelector('form');
+  form.querySelector('[data-back]').onclick = back;
+  form.querySelector('input').focus();
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('[type=submit]');
+    const username = form.elements.username.value.trim();
+    if (!username) {
+      form.querySelector('.form-error').textContent = 'Enter your username.';
+      return;
+    }
+    button.disabled = true;
+    try {
+      await api.post('password-request', { username });
+      form.innerHTML = String(html`<div class="auth-mark">${raw(icon('check', 28))}</div>
+        <h1 role="status">Request sent</h1>
+        <p>If that username is on the team, your owner or supervisor will see your request and give you a new password.</p>
+        <button class="btn primary big" type="button">Back to sign in</button>`);
+      form.querySelector('button').onclick = back;
+      form.querySelector('button').focus();
+    } catch (err) {
+      form.querySelector('.form-error').textContent = err.message;
+      button.disabled = false;
+    }
+  };
 }
 
 function showRequest(root, back) {

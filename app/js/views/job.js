@@ -8,12 +8,13 @@ import {
 } from '../util.js';
 import {
   db, state, save, isOffice, services, team, crews, clients, placesOf, invoicesOfJob, placeOfJob, userName, isMine, photosOf,
+ canWork,
 } from '../store.js';
 import { openSheet, closeSheet, busy, toast, confirmBox, jobLabel, svcDot, people, avatar, ic, empty, sheetTop } from '../ui.js';
 import { photoGrid } from '../photos.js';
 
 const STEPS = [
-  ['request', 'Request'],
+  ['request', 'Lead'],
   ['estimate', 'Estimate'],
   ['scheduled', 'Scheduled'],
   ['in_progress', 'Working'],
@@ -284,7 +285,7 @@ function stepTrack(job) {
 
 function nextAction(job) {
   const office = isOffice();
-  const mine = isMine(job);
+  const mine = canWork(job);
   const inv = invoicesOfJob(job.id).filter((i) => i.status !== 'void');
   const btn = (act, label, icn, kind = 'primary') => html`<button class="btn ${kind}" type="button" data-act="${act}">${icn ? ic(icn, 18) : ''}<span>${label}</span></button>`;
   const lines = [];
@@ -364,7 +365,7 @@ function viewJob(s, job) {
           ${s.noteDraft != null ? html`<textarea id="jf-note" rows="4" data-in="note">${s.noteDraft}</textarea>
             <div class="link-row"><button class="btn sm primary" type="button" data-act="note-save">Save note</button><button class="btn sm ghost" type="button" data-act="note-cancel">Cancel</button></div>`
             : html`${job.notes ? html`<p class="pre">${job.notes}</p>` : html`<span class="muted">No notes</span>`}
-              ${office || isMine(job) ? html`<button class="link" type="button" data-act="note-edit">${job.notes ? 'Edit note' : 'Add a note'}</button>` : ''}`}
+              ${office || canWork(job) ? html`<button class="link" type="button" data-act="note-edit">${job.notes ? 'Edit note' : 'Add a note'}</button>` : ''}`}
         </div>
       </div>
     </section>
@@ -387,7 +388,8 @@ function viewJob(s, job) {
 
     <section class="block">
       <h3>Photos ${photosOf(job.id).length ? html`<span class="count">${photosOf(job.id).length}</span>` : ''}</h3>
-      ${photoGrid(photosOf(job.id), { owner: 'jobs', ownerId: job.id, canAdd: office || isMine(job) })}
+      ${photoGrid(photosOf(job.id), { owner: 'jobs', ownerId: job.id, canAdd: office || canWork(job) })}
+      ${office && ['request', 'estimate'].includes(job.status) ? html`<p class="muted small">Photos print on the estimate (up to 6) so the client sees what you saw.</p>` : ''}
     </section>
 
     ${office && inv.length ? html`<section class="block">

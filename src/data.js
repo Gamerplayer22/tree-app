@@ -93,7 +93,7 @@ const username = (v) => {
 };
 
 const RULES = {
-  users: { username, name: str(80), role: oneOf('owner', 'supervisor', 'crew'), phone: str(40), color: color(), active: bool },
+  users: { username, name: str(80), role: oneOf('owner', 'supervisor', 'lead', 'crew'), phone: str(40), color: color(), active: bool },
   services: { name: str(60), color: color(false), sort: int(0, 1000) },
   crews: { name: str(60), color: color(), members: ids },
   clients: { name: str(200), phone: str(40), email: str(120), notes: str(4000), tags: ids, status: oneOf('active', 'inactive') },
@@ -157,6 +157,9 @@ export function meShape(u) {
   return { id: u.id, username: u.username, name: u.name, role: u.role, phone: u.phone, color: u.color };
 }
 
+// Crew and crew leads work in the field: no prices, invoices or company money.
+export const fieldRole = (u) => u.role === 'crew' || u.role === 'lead';
+
 function shape(t, row, user) {
   if (row.deleted) return { id: row.id, deleted: 1 };
   for (const col of JSON_COLS[t] || []) row[col] = parse(row[col], []);
@@ -166,7 +169,7 @@ function shape(t, row, user) {
     return out;
   }
   if (t === 'receipts' && user.role !== 'owner') delete row.fee;
-  if (t === 'jobs' && user.role === 'crew') {
+  if (t === 'jobs' && fieldRole(user)) {
     row.items = row.items.map(({ d, q }) => ({ d, q }));
     delete row.total;
     delete row.tax;
@@ -206,19 +209,26 @@ export async function sync(env, user, since) {
   }
   if (since === rev && since > 0) return { rev, me: meShape(user) };
   const crew = user.role === 'crew';
+  const field = fieldRole(user);
   // A replacement snapshot drops former assignments and includes previously
   // unchanged addresses when a new job is assigned.
   if (crew) since = 0;
   const tables = TABLES.filter(t => {
     if (t === 'expenses') return user.role === 'owner';
-    if (t === 'receipts' || t === 'invoices') return !crew;
+    if (t === 'receipts' || t === 'invoices') return !field;
     return true;
   });
-  const stmts = tables.map((t) => (crew && t === 'times'
+  const stmts = tables.map((t) => (field && t === 'times'
     ? db.prepare('SELECT * FROM times WHERE rev > ? AND user_id = ?').bind(since, user.id)
     : scoped(db, t, user, since ? 'rev > ?' : 'deleted = 0', since ? [since] : [])));
   stmts.push(db.prepare('SELECT k, v FROM settings WHERE rev > ?').bind(since));
-  if (user.role === 'owner') stmts.push(db.prepare('SELECT * FROM account_requests ORDER BY created'));
+  const extra = {};
+  if (user.role === 'owner') extra.accountRequests = stmts.push(db.prepare('SELECT * FROM account_requests ORDER BY created')) - 1;
+  if (user.role === 'owner' || user.role === 'supervisor') {
+    extra.passwordRequests = stmts.push(db.prepare(`SELECT r.id, r.user_id, r.created, u.name, u.role FROM password_requests r
+      JOIN users u ON u.id = r.user_id WHERE u.deleted = 0 AND u.active = 1 AND u.id != ?
+      ${user.role === 'supervisor' ? "AND u.role IN ('crew', 'lead')" : ''} ORDER BY r.created`).bind(user.id)) - 1;
+  }
   const results = await db.batch(stmts);
   const out = { rev, me: meShape(user), full: since === 0, reset, data: {} };
   tables.forEach((t, i) => {
@@ -226,10 +236,10 @@ export async function sync(env, user, since) {
   });
   const settings = {};
   for (const { k, v } of results[tables.length].results) {
-    if (crew && !PUBLIC_SETTINGS.includes(k)) continue;
+    if (field && !PUBLIC_SETTINGS.includes(k)) continue;
     settings[k] = parse(v, v);
   }
-  if (user.role === 'owner') out.data.accountRequests = results[tables.length + 1].results;
+  for (const [key, i] of Object.entries(extra)) out.data[key] = results[i].results;
   out.data.settings = settings;
   return out;
 }
@@ -245,19 +255,38 @@ function permit(user, t, action, existing, set, rowId) {
       if (keys.every((k) => ['name', 'phone', 'color'].includes(k))) return;
       throw new Bad('You can’t change your own role or turn off your own account.', 403);
     }
+    // A supervisor may only set a new password for crew and crew leads (handled in save).
+    if (role === 'supervisor' && action === 'edit' && !Object.keys(set).length && ['crew', 'lead'].includes(existing?.role)) return;
     if (role !== 'owner') throw new Bad('Only the owner can change the team.', 403);
     if (self && action === 'del') throw new Bad('You can’t delete your own account.', 403);
     return;
   }
   if (t === 'photos') {
     if (action === 'add') throw new Bad('Add photos with the Add photos button.', 403);
-    if (role !== 'crew' || existing?.by === user.id) return;
+    if (!fieldRole(user) || existing?.by === user.id) return;
     throw new Bad('Only the office or whoever took a photo can change it.', 403);
   }
   if (role === 'owner') return;
   if (role === 'supervisor') {
     if (['clients', 'places', 'jobs', 'invoices', 'times'].includes(t)) return;
     throw new Bad('Only the owner can change this.', 403);
+  }
+  // crew lead: runs the day for the whole team and can log new leads from the field (never prices).
+  if (role === 'lead') {
+    const keys = Object.keys(set);
+    if (t === 'jobs' && action === 'edit' && existing) {
+      if (!keys.every((k) => ['status', 'notes', 'done'].includes(k))) throw new Bad('Ask a supervisor to change that.', 403);
+      if (set.status && !['scheduled', 'in_progress', 'done'].includes(set.status)) throw new Bad('Ask a supervisor to change that.', 403);
+      return;
+    }
+    if (t === 'jobs' && action === 'add') {
+      if (set.status !== 'request' || !keys.every((k) => ['client_id', 'place_id', 'service_id', 'title', 'notes', 'status'].includes(k))) {
+        throw new Bad('Crew leads can add a new lead; the office prices and schedules it.', 403);
+      }
+      return;
+    }
+    if ((t === 'clients' || t === 'places') && action === 'add') return;
+    throw new Bad('Ask a supervisor to change that.', 403);
   }
   // crew: may move their own jobs along (start, finish) and add notes.
   if (t === 'jobs' && action === 'edit' && existing) {
@@ -327,10 +356,13 @@ export async function save(env, user, ops) {
     if (t === 'users') {
       if (op.password != null) {
         // Your own password changes only through /api/password, which asks for the current one.
-        if (user.role !== 'owner' || rowId === user.id) throw new Bad('Change your password in Settings → Your account.', 403);
+        if (rowId === user.id) throw new Bad('Change your password in Settings → Your account.', 403);
+        const canReset = user.role === 'owner' || (user.role === 'supervisor' && existing && ['crew', 'lead'].includes(existing.role) && !set.role);
+        if (!canReset) throw new Bad('Only the owner can set this person’s password.', 403);
         const problem = passwordProblem(op.password);
         if (problem) throw new Bad(problem);
         set.pass = await hashPassword(op.password);
+        stmts.push(db.prepare('DELETE FROM password_requests WHERE user_id = ?').bind(rowId));
       }
       const turnedOff = set.active === 0 && existing?.active;
       const newRole = set.role && existing && set.role !== existing.role;
@@ -433,7 +465,7 @@ export async function addPhoto(env, user, form) {
   if (owner !== 'jobs' && owner !== 'clients') throw new Bad('Add photos to a job or a client.');
   const row = await env.DB.prepare(`SELECT * FROM ${owner} WHERE id = ? AND deleted = 0`).bind(ownerId).first();
   if (!row) throw new Bad('That was removed. Refresh and try again.', 404);
-  if (user.role === 'crew' && !(owner === 'jobs' && parse(row.people, []).includes(user.id))) {
+  if (fieldRole(user) && !(owner === 'jobs' && (user.role === 'lead' || parse(row.people, []).includes(user.id)))) {
     throw new Bad('You can add photos to your own jobs.', 403);
   }
   const full = form.get('full');

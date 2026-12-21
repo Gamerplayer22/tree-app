@@ -5,7 +5,7 @@ import { api } from './api.js';
 import { today, byText } from './util.js';
 
 export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos', 'expenses', 'receipts'];
-export const state = { me: null, rev: 0, accountRequests: [], settings: {}, v: 0, ready: false, offline: false };
+export const state = { me: null, rev: 0, accountRequests: [], passwordRequests: [], settings: {}, v: 0, ready: false, offline: false };
 export const db = Object.fromEntries(TABLES.map((t) => [t, new Map()]));
 
 // ---- change notifications ----
@@ -40,6 +40,7 @@ function apply(data = {}) {
     }
   }
   if (data.accountRequests) state.accountRequests = data.accountRequests;
+  if (data.passwordRequests) state.passwordRequests = data.passwordRequests;
   if (data.settings) Object.assign(state.settings, data.settings);
 }
 
@@ -123,6 +124,10 @@ export const me = () => state.me;
 export const role = () => state.me?.role;
 export const isOwner = () => state.me?.role === 'owner';
 export const isOffice = () => state.me?.role === 'owner' || state.me?.role === 'supervisor';
+// Crew lead: runs the day for the whole team (sees every job, starts and finishes any), never prices.
+export const isLead = () => state.me?.role === 'lead';
+// Who may start, finish and add notes or photos to a job in the field.
+export const canWork = (job) => isLead() || isMine(job);
 
 // ---- lookups ----
 function groupBy(rows, key, sort) {
@@ -179,8 +184,9 @@ export function visibleJob(job) {
 export function jobStage(job) {
   switch (job.status) {
     case 'request':
-    case 'estimate':
       return 'request';
+    case 'estimate':
+      return 'estimate';
     case 'scheduled':
     case 'in_progress':
       return 'process';
@@ -193,7 +199,7 @@ export function jobStage(job) {
       return null;
   }
 }
-const RANK = { request: 3, process: 2, good: 1 };
+const RANK = { request: 4, estimate: 3, process: 2, good: 1 };
 const worse = (a, b) => (!a || (b && RANK[b] > RANK[a]) ? b : a);
 
 function stages() {

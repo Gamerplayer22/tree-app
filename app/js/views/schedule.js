@@ -3,13 +3,13 @@
 import {
   html, raw, today, addDays, addMonths, weekStart, parseDay, iso, fmtDay, fmtTime, relDay, plural,
 } from '../util.js';
-import { db, state, save, isOffice, jobsOn, team, clientName, changed, placeOfJob, userName } from '../store.js';
+import { db, state, save, isOffice, isLead, jobsOn, team, clientName, changed, placeOfJob, userName } from '../store.js';
 import { svcDot, people, jobLabel, empty, ic, toast, fail } from '../ui.js';
 
 const ui = { mode: 'week', d: today(), who: null, day: null, pool: false };
 
 function who() {
-  if (!isOffice()) return 'me';
+  if (!isOffice() && !isLead()) return 'me';
   if (ui.who == null) ui.who = '';
   return ui.who;
 }
@@ -63,7 +63,7 @@ export default {
           <button type="button" data-act="mode" data-v="week" aria-pressed="${ui.mode === 'week'}">Week</button>
           <button type="button" data-act="mode" data-v="month" aria-pressed="${ui.mode === 'month'}">Month</button>
         </div>
-        ${isOffice() ? html`<div class="list-tools sched-tools">
+        ${isOffice() || isLead() ? html`<div class="list-tools sched-tools">
           <label class="search">${ic('team', 18)}<select aria-label="Whose jobs" data-change="who">
             <option value=""${raw(who() === '' ? ' selected' : '')}>Everyone</option>
             <option value="me"${raw(who() === 'me' ? ' selected' : '')}>Just me</option>

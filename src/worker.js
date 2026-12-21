@@ -43,10 +43,11 @@ async function api(req, env, url) {
   }
   // Photo uploads arrive as a form (the picture file), everything else as JSON.
   const upload = post && path === 'photos';
-  if (path === 'account-request' && Number(req.headers.get('content-length')) > 2048) throw new Bad('Request too large.', 413);
+  if ((path === 'account-request' || path === 'password-request') && Number(req.headers.get('content-length')) > 2048) throw new Bad('Request too large.', 413);
   const body = post && !upload ? await readBody(req) : null;
 
   if (path === 'account-request' && post) return requestAccount(req, env, body);
+  if (path === 'password-request' && post) return requestPassword(req, env, body);
   if (path === 'login' && post) return login(req, env, body);
   if (path === 'setup' && post) return setup(req, env, body);
 
@@ -77,6 +78,13 @@ async function signedIn(req, env, url, path, post, body, user) {
         if (typeof body?.id !== 'string') throw new Bad('Choose a request.');
         await env.DB.prepare('DELETE FROM account_requests WHERE id = ?').bind(body.id).run();
         return json({ ok: true });
+      case 'dismiss-password-request': {
+        if (user.role !== 'owner' && user.role !== 'supervisor') throw new Bad('Only the owner or a supervisor can handle password requests.', 403);
+        if (typeof body?.id !== 'string') throw new Bad('Choose a request.');
+        const scope = user.role === 'supervisor' ? " AND user_id IN (SELECT id FROM users WHERE role IN ('crew', 'lead'))" : '';
+        await env.DB.prepare(`DELETE FROM password_requests WHERE id = ?${scope}`).bind(body.id).run();
+        return json({ ok: true });
+      }
       case 'save': return json(await save(env, user, body?.ops));
       case 'clock': return json(await clock(env, user, body));
       case 'password': return json(await changePassword(env, user, body));
@@ -127,6 +135,20 @@ async function requestAccount(req, env, body) {
   return json({ ok: true });
 }
 
+// "Forgot password?": records a request the owner or a supervisor sees in Settings → Team.
+// The answer is the same whether or not the username exists, so it reveals nothing.
+async function requestPassword(req, env, body) {
+  const keys = [`pwreq:${req.headers.get('cf-connecting-ip') || 'local'}`];
+  if (await throttled(env, keys)) throw new Bad('Too many requests. Please try again in 15 minutes.', 429);
+  const username = typeof body?.username === 'string' ? body.username.trim().toLowerCase().slice(0, 40) : '';
+  if (!username) throw new Bad('Enter your username.');
+  await noteFailure(env, keys);
+  await env.DB.prepare(`INSERT OR IGNORE INTO password_requests (id, user_id, created)
+    SELECT ?, id, ? FROM users WHERE lower(username) = ? AND active = 1 AND deleted = 0 AND role != 'owner'`)
+    .bind(randomId(), Date.now(), username).run();
+  return json({ ok: true });
+}
+
 async function login(req, env, body) {
   const username = String(body?.username || '').trim().slice(0, 60);
   const password = String(body?.password || '');
@@ -174,15 +196,20 @@ async function changePassword(env, user, body) {
   const targetId = body?.id || user.id;
   if (targetId === user.id) {
     if (!(await checkPassword(String(body?.current || ''), user.pass))) throw new Bad('Your current password is wrong.', 403);
-  } else if (user.role !== 'owner') {
-    throw new Bad('Only the owner can set someone else’s password.', 403);
+  } else if (user.role !== 'owner' && user.role !== 'supervisor') {
+    throw new Bad('Only the owner or a supervisor can set someone else’s password.', 403);
   }
-  const target = await env.DB.prepare('SELECT id FROM users WHERE id = ? AND deleted = 0').bind(targetId).first();
+  const target = await env.DB.prepare('SELECT id, role FROM users WHERE id = ? AND deleted = 0').bind(targetId).first();
   if (!target) throw new Bad('That person isn’t on the team anymore.', 404);
+  // Supervisors reset crew and crew leads; only the owner resets supervisors and owners.
+  if (targetId !== user.id && user.role === 'supervisor' && !['crew', 'lead'].includes(target.role)) {
+    throw new Bad('Only the owner can set this person’s password.', 403);
+  }
   const hash = await hashPassword(body.password);
   await env.DB.batch([
     env.DB.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'"),
     env.DB.prepare("UPDATE users SET pass = ?, rev = (SELECT v FROM meta WHERE k = 'rev') WHERE id = ?").bind(hash, targetId),
+    env.DB.prepare('DELETE FROM password_requests WHERE user_id = ?').bind(targetId),
     targetId === user.id
       ? env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').bind(targetId, user.sid)
       : env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(targetId),

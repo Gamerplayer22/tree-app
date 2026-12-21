@@ -7,14 +7,15 @@ import {
 import { STAGE, jobLabel, svcDot, ic, openSheet, closeSheet, busy, toast } from '../ui.js';
 import { MiniMap, lngX, latY } from '../minimap.js';
 
-export const STAGE_COLOR = { request: '#d93a3a', process: '#ef8a2b', good: '#1f9e4a' };
-const ORDER = { good: 0, process: 1, request: 2 };
+export const STAGE_COLOR = { request: '#d93a3a', estimate: '#8a5cc7', process: '#ef8a2b', good: '#1f9e4a' };
+export const STAGE_KEYS = ['request', 'estimate', 'process', 'good'];
+const ORDER = { good: 0, process: 1, estimate: 2, request: 3 };
 
 const ui = {
   layer: 'map',
   colorBy: 'stage',
-  stages: new Set(['request', 'process', 'good']),
-  svc: new Set(),
+  stages: new Set(['request', 'estimate', 'process', 'good']),
+  svcOff: new Set(), // services hidden from the map (none hidden = every service shows)
   filters: false,
   list: false,
   sel: null,
@@ -47,16 +48,17 @@ function matchesQuery(p) {
 }
 
 function shown(points) {
-  return points.filter((p) => ui.stages.has(p.stage) && (!ui.svc.size || p.svc.some((id) => ui.svc.has(id))) && matchesQuery(p));
+  return points.filter((p) => ui.stages.has(p.stage) && svcShown(p) && matchesQuery(p));
 }
 
-const activeFilters = () => (ui.stages.size < 3 ? 1 : 0) + (ui.svc.size ? 1 : 0);
+const svcShown = (p) => !ui.svcOff.size || !p.svc.length || p.svc.some((id) => !ui.svcOff.has(id));
+const activeFilters = () => (ui.stages.size < STAGE_KEYS.length ? 1 : 0) + (ui.svcOff.size ? 1 : 0);
 
 function colored(points) {
   return points
     .map((p) => {
       if (ui.colorBy === 'stage') return { ...p, color: STAGE_COLOR[p.stage], colors: null };
-      const ids = ui.svc.size ? p.svc.filter((id) => ui.svc.has(id)) : p.svc;
+      const ids = p.svc.filter((id) => !ui.svcOff.has(id));
       const colors = ids.map((id) => db.services.get(id)?.color).filter(Boolean);
       return { ...p, color: colors[0] || '#8a938e', colors };
     })
@@ -82,8 +84,12 @@ export default {
   },
   render: () => {
     const pts = allPoints();
-    const counts = { request: 0, process: 0, good: 0 };
-    for (const p of pts) if (!ui.svc.size || p.svc.some((id) => ui.svc.has(id))) counts[p.stage]++;
+    const counts = { request: 0, estimate: 0, process: 0, good: 0 };
+    const svcCount = new Map();
+    for (const p of pts) {
+      if (svcShown(p)) counts[p.stage]++;
+      if (ui.stages.has(p.stage)) for (const id of p.svc) svcCount.set(id, (svcCount.get(id) || 0) + 1);
+    }
     const vis = shown(pts);
     const missing = [...db.places.values()].filter((pl) => pl.lat == null && db.clients.get(pl.client_id)?.status !== 'inactive').length;
     const active = activeFilters();
@@ -104,22 +110,17 @@ export default {
       <div class="map-float">
         <label class="map-search">${ic('search', 20)}
           <input type="search" placeholder="Search houses" aria-label="Search houses by client, address or phone" value="${ui.q}" data-in="map-q" autocomplete="off">
-          <button type="button" class="icon-btn map-filter-btn${active ? ' has-filter' : ''}" data-act="map-filter" aria-controls="map-filters" aria-expanded="${ui.filters}" aria-label="Filters${active ? `, ${active} on` : ''}">${ic('tune', 20)}${active ? html`<i class="badge">${active}</i>` : ''}</button>
         </label>
-        <div class="map-chips" role="group" aria-label="Show">
-          ${['request', 'process', 'good'].map((k) => html`<button type="button" class="chip" data-act="stage" data-v="${k}" aria-pressed="${ui.stages.has(k)}" title="${STAGE[k].hint}"><i class="dot" style="--c:${STAGE_COLOR[k]}"></i>${STAGE[k].label} <span class="muted">${counts[k]}</span></button>`)}
-          <button type="button" class="chip${ui.svc.size || ui.colorBy === 'service' ? ' on' : ''}" data-act="map-filter" aria-expanded="${ui.filters}">Services${ui.svc.size ? ` · ${ui.svc.size}` : ''} ${ic(ui.filters ? 'up' : 'down', 15)}</button>
+        <div class="map-chips" role="group" aria-label="What the pins show">
+          <div class="map-mode" role="group" aria-label="Color pins by">
+            <button type="button" data-act="color" data-v="stage" aria-pressed="${ui.colorBy === 'stage'}">Status</button>
+            <button type="button" data-act="color" data-v="service" aria-pressed="${ui.colorBy === 'service'}">Service</button>
+          </div>
+          ${ui.colorBy === 'stage'
+            ? STAGE_KEYS.map((k) => html`<button type="button" class="chip" data-act="stage" data-v="${k}" aria-pressed="${ui.stages.has(k)}" title="${STAGE[k].hint}"><i class="dot" style="--c:${STAGE_COLOR[k]}"></i>${STAGE[k].label} <span class="muted">${counts[k]}</span></button>`)
+            : services().map((sv) => html`<button type="button" class="chip" data-act="svc" data-v="${sv.id}" aria-pressed="${!ui.svcOff.has(sv.id)}"><i class="dot" style="--c:${sv.color}"></i>${sv.name} <span class="muted">${svcCount.get(sv.id) || 0}</span></button>`)}
+          ${activeFilters() ? html`<button type="button" class="chip map-reset" data-act="map-reset">${ic('undo', 15)}Show all</button>` : ''}
         </div>
-        ${ui.filters ? html`<div id="map-filters" class="map-panel">
-          <div class="seg seg-row" role="group" aria-label="Color pins by">
-            <button type="button" data-act="color" data-v="stage" aria-pressed="${ui.colorBy === 'stage'}">Color by status</button>
-            <button type="button" data-act="color" data-v="service" aria-pressed="${ui.colorBy === 'service'}">Color by service</button>
-          </div>
-          <div class="chips map-svcs" role="group" aria-label="Services">
-            <button type="button" class="chip" data-act="svc" data-v="" aria-pressed="${!ui.svc.size}">All services</button>
-            ${services().map((s) => html`<button type="button" class="chip" data-act="svc" data-v="${s.id}" aria-pressed="${ui.svc.has(s.id)}"><i class="dot" style="--c:${s.color}"></i>${s.name}</button>`)}
-          </div>
-        </div>` : ''}
       </div>
       <aside class="map-list" aria-label="Houses">
         <button type="button" class="map-sheet-handle" data-act="toggle-list" aria-expanded="${ui.list}"><i class="grab" aria-hidden="true"></i><span><b>${listCount}</b> ${listCount === 1 ? 'house' : 'houses'} ${ui.q ? 'found' : 'in view'}</span></button>
@@ -177,6 +178,11 @@ export default {
       else ui.stages.add(k);
       changed();
     },
+    'map-reset': () => {
+      ui.stages = new Set(STAGE_KEYS);
+      ui.svcOff.clear();
+      changed();
+    },
     'map-filter': () => {
       ui.filters = !ui.filters;
       if (ui.filters) ui.list = false;
@@ -184,9 +190,8 @@ export default {
     },
     svc: (el) => {
       const id = el.dataset.v;
-      if (!id) ui.svc.clear();
-      else if (ui.svc.has(id)) ui.svc.delete(id);
-      else ui.svc.add(id);
+      if (ui.svcOff.has(id)) ui.svcOff.delete(id);
+      else if (ui.svcOff.size < services().length - 1) ui.svcOff.add(id);
       changed();
     },
     color: (el) => {

@@ -8,11 +8,12 @@ import {
 } from '../util.js';
 import {
   db, state, isOwner, isOffice, jobsOn, visibleJob, invoiceBalance, invoicesOfJob, placeOfJob, clientName, userName, save, isMine, changed,
+  canWork, isLead,
 } from '../store.js';
-import { svcDot, people, jobLabel, empty, ic, avatar, busy, toast } from '../ui.js';
+import { svcDot, people, jobLabel, empty, ic, avatar, busy, toast, secIcon } from '../ui.js';
 import { payState, payLabel } from './job.js';
 
-const show = { est: false, inv: false };
+const show = { lead: false, est: false, inv: false };
 let nextWatch = null;
 let selectedDay = '';
 let status = '';
@@ -28,7 +29,9 @@ export default {
   title: () => 'Home',
   heading: () => (isOffice() ? dayName(viewDay()) : 'My day'),
   count: () => (isOffice() ? null : plural(jobsOn(today()).filter(visibleJob).length, 'job')),
-  actions: () => (isOffice() ? html`<button class="btn primary add" type="button" aria-label="New job" data-act="new-job" data-date="${selectedDay}">${ic('plus', 20)}<span>New job</span><span class="short">Job</span></button>` : ''),
+  actions: () => (isOffice()
+    ? html`<button class="btn primary add" type="button" aria-label="New job" data-act="new-job" data-date="${selectedDay}">${ic('plus', 20)}<span>New job</span><span class="short">Job</span></button>`
+    : isLead() ? html`<button class="btn primary add" type="button" aria-label="New lead" data-act="new-lead">${ic('addPerson', 22)}<span>New lead</span><span class="short">Lead</span></button>` : ''),
   render: () => (isOffice() ? officeHome() : crewHome()),
   // The pinned "Start next job" button only shows once that job's own Start button has scrolled away.
   after: (el) => {
@@ -86,8 +89,11 @@ function dayHeader(day, jobs) {
         <button class="btn sm" type="button" data-act="day-step" data-delta="0" aria-pressed="${!selectedDay}">Today</button>
         <button class="icon-btn" type="button" aria-label="Next day" data-act="day-step" data-delta="1">${ic('right', 20)}</button>
       </div>
-    </div>
-    <div class="seg day-filters" role="group" aria-label="Filter jobs by status">
+    </div>`;
+}
+
+function dayFilters(jobs) {
+  return html`<div class="seg day-filters" role="group" aria-label="Filter jobs by status">
       ${filters.map(([value, label]) => html`<button type="button" data-act="day-filter" data-status="${value}" aria-pressed="${value === status}">
         ${value ? label : 'All'}<span>${value ? jobs.filter(j => j.status === value).length : jobs.length}</span>
       </button>`)}
@@ -99,7 +105,7 @@ function jobCard(job, { actions = false } = {}) {
   const dir = mapsLink(place);
   const call = phoneLink(db.clients.get(job.client_id)?.phone);
   // Housecall Pro's "On my way": one tap opens a ready-made text to the client (the phone sends it, no extra service).
-  const omw = actions && call && job.status === 'scheduled' && isMine(job)
+  const omw = actions && call && job.status === 'scheduled' && canWork(job)
     ? `${call.replace('tel:', 'sms:')}?&body=${encodeURIComponent(`Hi, this is ${state.me.name.split(' ')[0]} from ${state.settings.company || 'the tree crew'}. I'm on my way to ${place ? placeLine(place).split(',')[0] : 'your place'}.`)}`
     : '';
   const service = db.services.get(job.service_id);
@@ -122,8 +128,8 @@ function jobCard(job, { actions = false } = {}) {
     ${actions ? html`<div class="job-acts">
       ${call ? html`<a class="btn" href="${call}" aria-label="Call ${clientName(job.client_id)}">${ic('phone', 20)}Call</a>` : ''}
       ${dir ? html`<a class="btn" href="${dir}" target="_blank" rel="noopener">${ic('directions', 19)}Directions</a>` : ''}
-      ${job.status === 'scheduled' && isMine(job) ? html`<button class="btn primary" type="button" data-act="start" data-id="${job.id}">${ic('play', 19)}Start job</button>` : ''}
-      ${job.status === 'in_progress' && isMine(job) ? html`<button class="btn primary" type="button" data-act="finish" data-id="${job.id}">${ic('check', 20)}Mark done</button>` : ''}
+      ${job.status === 'scheduled' && canWork(job) ? html`<button class="btn primary" type="button" data-act="start" data-id="${job.id}">${ic('play', 19)}Start job</button>` : ''}
+      ${job.status === 'in_progress' && canWork(job) ? html`<button class="btn primary" type="button" data-act="finish" data-id="${job.id}">${ic('check', 20)}Mark done</button>` : ''}
     </div>
     <div class="field-tools">
       ${omw ? html`<a class="link" href="${omw}">${ic('send', 17)}On my way</a>` : ''}
@@ -133,9 +139,9 @@ function jobCard(job, { actions = false } = {}) {
   </article>`;
 }
 
-function section(title, count, body, extra = '') {
+function section(title, count, body, extra = '', symbol = 'schedule', tone = 'green') {
   return html`<section class="panel list-sec">
-    <header class="panel-head"><h2>${title}${count != null ? html` <span class="count">${count}</span>` : ''}</h2>${extra}</header>
+    <header class="panel-head"><h2>${secIcon(symbol, tone)}${title}${count != null ? html` <span class="count">${count}</span>` : ''}</h2>${extra}</header>
     ${body}
   </section>`;
 }
@@ -153,7 +159,7 @@ function onTheClock() {
       <span class="grow"><b>${db.users.get(t.user_id)?.name || 'Someone'}</b><span class="muted">Since ${fmtClock(t.start)}</span></span>
       <span class="row-meta"><b>${fmtHours(Date.now() - t.start)} h</b></span>
     </li>`)}
-  </ul>`);
+  </ul>`, '', 'timer', 'blue');
 }
 
 function officeHome() {
@@ -168,7 +174,6 @@ function officeHome() {
   const unpaid = [...db.invoices.values()].filter(invoiceBalance).sort((a, b) => String(a.due || a.issued).localeCompare(String(b.due || b.issued)));
   const unpaidTotal = unpaid.reduce((sum, i) => sum + invoiceBalance(i), 0);
   const lim = (which) => (show[which] ? Infinity : 5);
-  const estRows = [...needEstimate.map((j) => ['need', j]), ...waiting.map((j) => ['wait', j])];
   const invRows = [...ready.map((j) => ['ready', j]), ...unpaid.map((i) => ['unpaid', i])];
 
   const readyTotal = ready.reduce((sum, j) => sum + totals(j.items, j.tax).total, 0);
@@ -182,6 +187,9 @@ function officeHome() {
     ${isOwner() && state.accountRequests.length ? html`<a class="pending-link" href="#/settings/team">
       ${ic('team', 20)}${plural(state.accountRequests.length, 'account request')} pending <span>Review ${ic('right', 17)}</span>
     </a>` : ''}
+    ${state.passwordRequests.length ? html`<a class="pending-link" href="#/settings/team">
+      ${ic('key', 20)}${plural(state.passwordRequests.length, 'password request')} <span>Set a new one ${ic('right', 17)}</span>
+    </a>` : ''}
     ${dayHeader(day, daily)}
     <dl class="day-stats" aria-label="This day at a glance">
       ${fact(selectedDay ? 'Jobs' : 'Jobs today', daily.length, `${daily.filter((j) => j.status === 'in_progress').length} working · ${daily.filter((j) => j.status === 'done').length} done`)}
@@ -191,6 +199,7 @@ function officeHome() {
       ${fact('Unpaid', money(unpaidTotal), overdue ? `${overdue} overdue` : 'none overdue', overdue ? 'warn' : '')}
     </dl>
     <section aria-label="Jobs for ${fmtDay(day)}" class="agenda">
+      <header class="panel-head"><h2>${secIcon('schedule', 'green')}Jobs <span class="count">${daily.length}</span></h2>${dayFilters(daily)}</header>
       ${tj.length ? html`<div class="agenda-labels"><span>Time</span><span>Client & location</span><span>Work</span><span>Crew</span><span>Status</span></div>
         <div class="job-list">${tj.map(j => jobCard(j))}</div>`
         : status ? empty('No matching jobs.', '', html`<button class="btn" data-act="day-filter" data-status="">Show all jobs</button>`)
@@ -198,15 +207,20 @@ function officeHome() {
     </section>
     </div>
     <div class="stack">
-      ${section('Estimates', estRows.length, estRows.length ? html`<ul class="rows">
-        ${estRows.slice(0, lim('est')).map(([kind, j]) => html`<li data-key="${j.id}"><button class="row-btn" type="button" data-act="job" data-id="${j.id}">
-          ${svcDot(j.service_id)}
-          <span class="grow"><b>${clientName(j.client_id)}</b><span class="muted">${j.title || db.services.get(j.service_id)?.name || 'Request'}</span></span>
-          <span class="row-meta">${kind === 'need'
-            ? html`<span class="state state-request">Needs estimate</span><small>${ageText(j.created)}</small>`
-            : html`<span class="state state-estimate">Sent</span><small>${j.total ? money(j.total) : ''}${j.est_sent ? ` · ${relDay(j.est_sent)}` : ''}</small>`}</span>
+      ${section('Leads', needEstimate.length, needEstimate.length ? html`<ul class="rows">
+        ${needEstimate.slice(0, lim('lead')).map((j) => html`<li data-key="${j.id}"><button class="row-btn" type="button" data-act="job" data-id="${j.id}">
+          <span class="grow"><b>${clientName(j.client_id)}</b><span class="muted">${j.title || db.services.get(j.service_id)?.name || 'New request'}</span></span>
+          <span class="row-meta"><span class="state state-request">Needs estimate</span><small>${ageText(j.created)}</small></span>
         </button></li>`)}
-      </ul>${moreButton('est', estRows.length, 5)}` : empty('No estimates waiting.'))}
+      </ul>${moreButton('lead', needEstimate.length, 5)}` : empty('No new leads.'),
+      html`<button class="btn sm" type="button" data-act="new-lead">${ic('plus', 16)}<span>New lead</span></button>`, 'addPerson', 'red')}
+
+      ${section('Estimates sent', waiting.length, waiting.length ? html`<ul class="rows">
+        ${waiting.slice(0, lim('est')).map((j) => html`<li data-key="${j.id}"><button class="row-btn" type="button" data-act="job" data-id="${j.id}">
+          <span class="grow"><b>${clientName(j.client_id)}</b><span class="muted">${j.title || db.services.get(j.service_id)?.name || 'Estimate'}</span></span>
+          <span class="row-meta">${j.total ? html`<b>${money(j.total)}</b>` : ''}<span class="state state-estimate">${j.est_sent ? `Sent ${relDay(j.est_sent)}` : 'Waiting'}</span></span>
+        </button></li>`)}
+      </ul>${moreButton('est', waiting.length, 5)}` : empty('No estimates waiting for an answer.'), '', 'estimate', 'violet')}
 
       ${section('Invoices', invRows.length, invRows.length ? html`<ul class="rows">
         ${invRows.slice(0, lim('inv')).map(([kind, x]) => (kind === 'ready'
@@ -222,7 +236,7 @@ function officeHome() {
               <span class="row-meta"><b>${money(invoiceBalance(x))}</b><span class="pay pay-${payState(x)}">${payLabel(x)}</span></span>
             </button></li>`))}
       </ul>${moreButton('inv', invRows.length, 5)}` : empty('No invoices waiting.'),
-      unpaidTotal ? html`<span class="muted">Unpaid ${money(unpaidTotal)}</span>` : '')}
+      unpaidTotal ? html`<span class="muted">Unpaid ${money(unpaidTotal)}</span>` : '', 'invoice', 'amber')}
       ${onTheClock()}
     </div>
   </div>`;
@@ -249,6 +263,17 @@ function nextBar(jobs) {
   const next = mine.filter((j) => j.status === 'scheduled').sort((a, b) => String(a.time || '99').localeCompare(String(b.time || '99')))[0];
   if (!next) return '';
   return html`<div class="next-bar away" data-for="${next.id}"><button class="btn primary" type="button" data-act="start" data-id="${next.id}">${ic('play', 19)}<span>Start next job · ${clientName(next.client_id)}${next.time ? `, ${fmtTime(next.time)}` : ''}</span></button></div>`;
+}
+
+// Crew lead: everyone else's jobs today, so they can run the whole day.
+function teamToday() {
+  const others = jobsOn(today()).filter((j) => !isMine(j) && j.status !== 'canceled').sort((a, b) => String(a.time || '99').localeCompare(String(b.time || '99')));
+  return section('Team today', others.length, others.length ? html`<ul class="rows">
+    ${others.map((j) => html`<li data-key="${j.id}"><button class="row-btn" type="button" data-act="job" data-id="${j.id}">
+      <span class="grow"><b>${clientName(j.client_id)}</b><span class="muted">${j.time ? fmtTime(j.time) + ' · ' : ''}${(j.people || []).map((id) => userName(id).split(' ')[0]).join(', ') || 'Nobody assigned'}</span></span>
+      <span class="row-meta"><span class="state state-${j.status}">${jobLabel(j)}</span></span>
+    </button></li>`)}
+  </ul>` : empty('Nobody else is working today.'), '', 'team', 'blue');
 }
 
 function crewHome() {
@@ -279,13 +304,14 @@ function crewHome() {
       : empty('No jobs for you today.', 'Check the schedule or ask your supervisor.')}
     </section>
     <div class="stack">
+      ${isLead() ? teamToday() : ''}
       ${section('Coming up', upcoming.length, upcoming.length ? html`<ul class="rows">
         ${upcoming.map((j) => html`<li data-key="${j.id}"><button class="row-btn" type="button" data-act="job" data-id="${j.id}">${svcDot(j.service_id)}
           <span class="grow"><b>${clientName(j.client_id)}</b><span class="muted">${j.title || 'Job'}</span></span>
           <span class="row-meta"><b>${relDay(j.date)}</b><small>${j.time ? fmtTime(j.time) : ''}</small></span></button></li>`)}
-      </ul>` : empty('Nothing else this week.'))}
+      </ul>` : empty('Nothing else this week.'), '', 'calplus', 'green')}
       ${section('My hours this week', null, html`<p class="big-num">${fmtHours(ms)}<small> h</small></p>
-        <p class="muted">${plural(mine.length, 'shift')} since Monday</p>`)}
+        <p class="muted">${plural(mine.length, 'shift')} since Monday</p>`, '', 'clock', 'blue')}
     </div>
   </div>`;
 }

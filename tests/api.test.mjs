@@ -399,6 +399,89 @@ await step('turning a person off signs them out', async () => {
   assert.equal(r.status, 401);
 });
 
+// ---- crew lead, supervisor password resets, "Forgot password?" requests ----
+const lead = client();
+const sup2 = client();
+const leadName = `lead${Date.now() % 100000}`;
+const supName = `sup${Date.now() % 100000}`;
+const ids2 = { lead: id('u'), sup: id('u'), client: id('c'), place: id('p'), job: id('j'), other: id('j') };
+
+await step('owner creates a crew lead and a supervisor', async () => {
+  const r = await owner('POST', 'save', { ops: [
+    { t: 'users', id: ids2.lead, new: true, set: { username: leadName, name: 'Lee Lead', role: 'lead' }, password: 'leadpass123' },
+    { t: 'users', id: ids2.sup, new: true, set: { username: supName, name: 'Sue Super', role: 'supervisor' }, password: 'suppass1234' },
+    { t: 'clients', id: ids2.client, new: true, set: { name: 'Lead Test Client', phone: '605-555-0199' } },
+    { t: 'places', id: ids2.place, new: true, set: { client_id: ids2.client, address: '1 Oak St', city: 'Sioux Falls' } },
+    { t: 'jobs', id: ids2.job, new: true, set: { client_id: ids2.client, place_id: ids2.place, title: 'Prune oak', status: 'scheduled', date: '2030-02-01', items: [{ d: 'Prune', q: 1, p: 50000 }] } },
+  ] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal((await lead('POST', 'login', { username: leadName, password: 'leadpass123' })).status, 200);
+  assert.equal((await sup2('POST', 'login', { username: supName, password: 'suppass1234' })).status, 200);
+});
+
+await step('a crew lead sees every job but no prices or invoices', async () => {
+  const data = (await lead('GET', 'sync?since=0')).data.data;
+  const job = data.jobs.find((j) => j.id === ids2.job);
+  assert.ok(job, 'unassigned job is visible to the lead');
+  assert.equal(job.total, undefined);
+  assert.equal(job.items[0].p, undefined);
+  assert.equal(data.invoices, undefined);
+});
+
+await step('a crew lead can move any job along but not change its price', async () => {
+  assert.equal((await lead('POST', 'save', { ops: [{ t: 'jobs', id: ids2.job, set: { status: 'in_progress', notes: 'Started' } }] })).status, 200);
+  assert.equal((await lead('POST', 'save', { ops: [{ t: 'jobs', id: ids2.job, set: { items: [] } }] })).status, 403);
+  assert.equal((await lead('POST', 'save', { ops: [{ t: 'jobs', id: ids2.job, set: { date: '2030-03-01' } }] })).status, 403);
+});
+
+await step('a crew lead can add a lead (client, address, request) but not a priced job', async () => {
+  const c = id('c'); const pl = id('p');
+  const ok = await lead('POST', 'save', { ops: [
+    { t: 'clients', id: c, new: true, set: { name: 'Field Lead', phone: '605-555-0123' } },
+    { t: 'places', id: pl, new: true, set: { client_id: c, address: '9 Elm St' } },
+    { t: 'jobs', id: id('j'), new: true, set: { client_id: c, place_id: pl, title: 'Big maple', status: 'request' } },
+  ] });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  const priced = await lead('POST', 'save', { ops: [{ t: 'jobs', id: id('j'), new: true, set: { client_id: c, status: 'scheduled', items: [{ d: 'x', q: 1, p: 1 }] } }] });
+  assert.equal(priced.status, 403);
+  assert.equal((await lead('POST', 'save', { ops: [{ t: 'clients', id: c, set: { name: 'Renamed' } }] })).status, 403);
+});
+
+await step('forgot password: same answer for real and unknown usernames', async () => {
+  const a = await stranger('POST', 'password-request', { username: leadName });
+  const b = await stranger('POST', 'password-request', { username: 'nobody-here-123' });
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  assert.deepEqual(a.data, b.data);
+  await stranger('POST', 'password-request', { username: 'owner' });
+});
+
+await step('owner and supervisor see the request; the lead does not; owner requests are ignored', async () => {
+  const mine = (await owner('GET', 'sync?since=0')).data.data.passwordRequests;
+  const sups = (await sup2('GET', 'sync?since=0')).data.data.passwordRequests;
+  assert.ok(mine.some((r) => r.user_id === ids2.lead));
+  assert.ok(sups.some((r) => r.user_id === ids2.lead));
+  assert.ok(!mine.some((r) => r.role === 'owner'));
+  assert.equal((await lead('GET', 'sync?since=0')).data.data.passwordRequests, undefined);
+});
+
+await step('a supervisor resets a crew lead password, which clears the request', async () => {
+  const r = await sup2('POST', 'password', { id: ids2.lead, password: 'newleadpass9' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal((await lead('GET', 'sync?since=0')).status, 401, 'old sessions end');
+  assert.equal((await lead('POST', 'login', { username: leadName, password: 'newleadpass9' })).status, 200);
+  const left = (await sup2('GET', 'sync?since=0')).data.data.passwordRequests;
+  assert.ok(!left.some((r) => r.user_id === ids2.lead));
+});
+
+await step('a supervisor cannot reset the owner, change roles, or reset through save', async () => {
+  const ownerId = (await owner('GET', 'me')).data.me.id;
+  assert.equal((await sup2('POST', 'password', { id: ownerId, password: 'hacked12345' })).status, 403);
+  assert.equal((await sup2('POST', 'save', { ops: [{ t: 'users', id: ids2.lead, set: { role: 'owner' } }] })).status, 403);
+  assert.equal((await sup2('POST', 'save', { ops: [{ t: 'users', id: ownerId, set: {}, password: 'hacked12345' }] })).status, 403);
+  assert.equal((await lead('POST', 'password', { id: ids2.sup, password: 'hacked12345' })).status, 403);
+});
+
 for (const [s, name, msg] of results) console.log(`${s === 'ok' ? '✓' : '✗'} ${name}${msg ? ` — ${msg}` : ''}`);
 const failed = results.filter(([s]) => s !== 'ok').length;
 console.log(failed ? `\n${failed} failed` : `\nall ${results.length} passed`);

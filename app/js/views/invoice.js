@@ -3,7 +3,7 @@ import {
   docNo,
   html, raw, uid, today, addDays, fmtDate, money2, totals, toCents, centsInput, placeFull,
 } from '../util.js';
-import { db, state, save, placeOfJob, firstPlace, invoiceBalance, invoicesOfJob } from '../store.js';
+import { db, state, save, placeOfJob, firstPlace, invoiceBalance, invoicesOfJob, photosOf } from '../store.js';
 import { openSheet, closeSheet, busy, toast, confirmBox, ic, empty } from '../ui.js';
 import { payState, payLabel } from './job.js';
 
@@ -218,6 +218,10 @@ function doc(kind, rec) {
       </tfoot>
     </table>
     ${rec.notes && !est ? html`<p class="doc-note">${rec.notes}</p>` : ''}
+    ${est && job && photosOf(job.id).length ? html`<section class="doc-photos">
+      <h2>Photos</h2>
+      <div class="doc-photo-grid">${photosOf(job.id).slice(0, 6).map((ph) => html`<figure><img src="/api/photo/${ph.id}/f?v=2" alt="">${ph.note ? html`<figcaption>${ph.note}</figcaption>` : ''}</figure>`)}</div>
+    </section>` : ''}
     <footer class="doc-foot">
       ${est ? html`<div class="sign"><span>Approved by</span><span>Date</span></div>` : st.pay_note ? html`<p><b>How to pay:</b> ${st.pay_note}</p>` : ''}
       ${st.terms ? html`<p class="muted">${st.terms}</p>` : ''}
@@ -239,5 +243,8 @@ export function printDoc(kind, id) {
     window.removeEventListener('afterprint', done);
   };
   window.addEventListener('afterprint', done);
-  requestAnimationFrame(() => window.print());
+  // Wait for estimate photos to load (at most 4 seconds) so they make it onto the page.
+  const pics = [...host.querySelectorAll('img')].filter((im) => !im.complete);
+  const loaded = Promise.all(pics.map((im) => new Promise((r) => { im.onload = im.onerror = r; })));
+  Promise.race([loaded, new Promise((r) => setTimeout(r, 4000))]).then(() => requestAnimationFrame(() => window.print()));
 }

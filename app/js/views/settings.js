@@ -3,16 +3,16 @@
 import { html, raw, uid, plural, mapApp } from '../util.js';
 import { api } from '../api.js';
 import {
-  db, state, save, isOwner, team, crews, services, changed, resync, sync, me,
+  db, state, save, isOwner, isOffice, team, crews, services, changed, resync, sync, me,
 } from '../store.js';
-import { ic, openSheet, closeSheet, busy, toast, confirmBox, avatar, roleName, fail } from '../ui.js';
+import { ic, openSheet, closeSheet, busy, toast, confirmBox, avatar, roleName, fail, secIcon } from '../ui.js';
 
 const COLORS = ['#1e6a4b', '#257de0', '#c2569b', '#94601c', '#6a4ce2', '#0e7c86', '#b5482b', '#5f6b66', '#8a6d00', '#2f4858'];
 const SERVICE_COLORS = ['#94601c', '#c2569b', '#257de0', '#00b894', '#f2a600', '#6a4ce2', '#0e7c86', '#5f6b66'];
-const TABS = [['account', 'Your account', 'user'], ['company', 'Company', 'building', true], ['team', 'Team and crews', 'team', true], ['services', 'Services', 'tag', true], ['data', 'Import and backup', 'database', true]];
+const TABS = [['account', 'Your account', 'user'], ['company', 'Company', 'building', true], ['team', 'Team and crews', 'team', 'office'], ['services', 'Services', 'tag', true], ['data', 'Import and backup', 'database', true]];
 const imp = { file: null, plan: null, people: [], copyCompany: true, running: '', done: null, error: '' };
 
-const visibleTabs = () => TABS.filter(([, , , owner]) => !owner || isOwner());
+const visibleTabs = () => TABS.filter(([, , , who]) => !who || (who === 'office' ? isOffice() : isOwner()));
 const currentTab = (p) => visibleTabs().find(([k]) => k === p.id);
 
 export default {
@@ -25,12 +25,12 @@ export default {
   count: (p) => (currentTab(p)?.[0] === 'services' ? services().length : null),
   actions: (p) => {
     const tab = currentTab(p)?.[0];
-    if (tab === 'team') return html`<button class="btn primary add" type="button" data-act="add-user" aria-label="Add employee" title="Add employee">${ic('addPerson', 22)}<span>Add employee</span></button>`;
+    if (tab === 'team' && isOwner()) return html`<button class="btn primary add" type="button" data-act="add-user" aria-label="Add employee" title="Add employee">${ic('addPerson', 22)}<span>Add employee</span></button>`;
     if (tab === 'services') return html`<button class="btn primary add" type="button" data-act="add-service" aria-label="Add a service" title="Add a service">${ic('plus', 22)}<span>Add a service</span><span class="short">Service</span></button>`;
     return '';
   },
   render: (p) => {
-    const tabs = TABS.filter(([, , , owner]) => !owner || isOwner());
+    const tabs = visibleTabs();
     const tab = tabs.some(([k]) => k === p.id) ? p.id : 'account';
     const root = tabs.length > 1 && !tabs.some(([k]) => k === p.id);
     return html`<div class="settings${root ? ' at-root' : ''}">
@@ -68,7 +68,17 @@ export default {
       });
     },
     'add-user': () => openSheet(userSheet(null)),
-    'edit-user': (el) => openSheet(userSheet(el.dataset.id)),
+    'edit-user': (el) => openSheet(isOwner() ? userSheet(el.dataset.id) : passwordSheet(el.dataset.id)),
+    'reset-pass': (el) => openSheet(passwordSheet(el.dataset.id)),
+    'dismiss-pass': async (el) => {
+      const id = el.dataset.id;
+      if (!await confirmBox('Dismiss this password request?', { yes: 'Dismiss' })) return;
+      await busy(el, async () => {
+        await api.post('dismiss-password-request', { id });
+        await sync();
+      });
+    },
+    'export-csv': (el) => exportCsv(el.dataset.v),
     'add-crew': () => openSheet(crewSheet(null)),
     'edit-crew': (el) => openSheet(crewSheet(el.dataset.id)),
     'add-service': () => openSheet(serviceSheet(null)),
@@ -132,7 +142,7 @@ export default {
 function account() {
   const u = db.users.get(me().id) || me();
   return html`<section class="panel narrow">
-    <header class="panel-head"><h2>Your details</h2><span class="muted small">${roleName(me().role)} · signs in as <b>${me().username}</b></span></header>
+    <header class="panel-head"><h2>${secIcon('user', 'green')}Your details</h2><span class="muted small">${roleName(me().role)} · signs in as <b>${me().username}</b></span></header>
     <form class="form" data-form="me">
       <label class="field"><span>Name</span><input name="name" value="${u.name}" required maxlength="80"></label>
       <label class="field"><span>Phone</span><input name="phone" type="tel" value="${u.phone || ''}" maxlength="40"></label>
@@ -141,7 +151,7 @@ function account() {
     </form>
   </section>
   <section class="panel narrow">
-    <header class="panel-head"><h2>Directions</h2></header>
+    <header class="panel-head"><h2>${secIcon('directions', 'blue')}Directions</h2></header>
     <label class="field"><span>Open routes on this device with</span>
       <select data-change="directions-app">
         ${[['google', 'Google Maps'], ['apple', 'Apple Maps']].map(([v, name]) => html`<option value="${v}"${raw(mapApp() === v ? ' selected' : '')}>${name}</option>`)}
@@ -149,7 +159,7 @@ function account() {
     </label>
   </section>
   <section class="panel narrow">
-    <header class="panel-head"><h2>Change password</h2></header>
+    <header class="panel-head"><h2>${secIcon('key', 'gray')}Change password</h2></header>
     <form class="form" data-form="password">
       <label class="field"><span>Current password</span><input name="current" type="password" autocomplete="current-password" required></label>
       <div class="grid2">
@@ -174,7 +184,7 @@ function swatches(name, list, current, label) {
 function company() {
   const s = state.settings;
   return html`<section class="panel narrow">
-    <header class="panel-head"><h2>Company details</h2><span class="muted small">Shown on invoices and estimates</span></header>
+    <header class="panel-head"><h2>${secIcon('building', 'green')}Company details</h2><span class="muted small">Shown on invoices and estimates</span></header>
     <form class="form" data-form="company">
       <label class="field"><span>Company name</span><input name="company" value="${s.company || ''}" required maxlength="100"></label>
       <div class="grid2">
@@ -192,7 +202,7 @@ function company() {
     </form>
   </section>
   <section class="panel narrow">
-    <header class="panel-head"><h2>Logo</h2><span class="muted small">PNG or JPG, shown on printed invoices</span></header>
+    <header class="panel-head"><h2>${secIcon('image', 'blue')}Logo</h2><span class="muted small">PNG or JPG, shown on printed invoices</span></header>
     <div class="logo-row">
       ${s.logo ? html`<img class="logo-prev" src="${s.logo}" alt="Company logo">` : html`<span class="muted">No logo yet.</span>`}
       <input id="logo-file" type="file" accept="image/png,image/jpeg,image/webp" hidden data-change="logo-file">
@@ -227,10 +237,46 @@ function status(u) {
   return html`<span class="muted">Can sign in</span>`;
 }
 
+// Who can do what — shown to everyone on the Team page so it's never a mystery.
+const ABILITIES = [
+  ['See today’s jobs, clock in and out, directions, call, “On my way” text', 1, 1, 1, 1],
+  ['Start and finish jobs, add notes and photos', 'any job', 'any job', 'any job', 'their jobs'],
+  ['See the whole team’s schedule and map', 1, 1, 1, 0],
+  ['Add a new lead from the field', 1, 1, 1, 0],
+  ['Clients, estimates, prices, scheduling, invoices', 1, 1, 0, 0],
+  ['Stats and hours for everyone', 1, 1, 0, 0],
+  ['Reset passwords for crew and crew leads', 1, 1, 0, 0],
+  ['Team, roles, company settings, services, import and backup', 1, 0, 0, 0],
+];
+function whoCanDoWhat() {
+  const cell = (v) => (v === 1 ? html`<span class="yes" aria-label="Yes">${ic('check', 16)}</span>` : v === 0 ? html`<span class="no" aria-label="No">—</span>` : html`<span class="some">${v}</span>`);
+  return html`<section class="panel roles-card">
+    <header class="panel-head"><h2>${secIcon('key', 'violet')}Who can do what</h2></header>
+    <div class="roles-scroll"><table class="table roles-table">
+      <thead><tr><th></th><th>Owner</th><th>Supervisor</th><th>Crew lead</th><th>Crew</th></tr></thead>
+      <tbody>${ABILITIES.map(([what, ...who]) => html`<tr><th scope="row">${what}</th>${who.map((v) => html`<td>${cell(v)}</td>`)}</tr>`)}</tbody>
+    </table></div>
+    <p class="muted small">Crew and crew leads never see prices, invoices or company money. Forgot a password? Tap “Forgot password?” on the sign-in screen; the owner or a supervisor sets a new one here.</p>
+  </section>`;
+}
+
 function teamTab() {
+  const owner = isOwner();
   const everyone = [...db.users.values()].sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name));
-  return html`${state.accountRequests.length ? html`<section class="panel">
-    <header class="panel-head"><h2>Account requests <span class="count">${state.accountRequests.length}</span></h2></header>
+  const order = { owner: 0, supervisor: 1, lead: 2, crew: 3 };
+  everyone.sort((a, b) => (b.active - a.active) || (order[a.role] - order[b.role]) || a.name.localeCompare(b.name));
+  const resettable = (u) => owner ? u.id !== me().id : ['crew', 'lead'].includes(u.role);
+  return html`${state.passwordRequests.length ? html`<section class="panel">
+    <header class="panel-head"><h2>${secIcon('key', 'red')}Password requests <span class="count">${state.passwordRequests.length}</span></h2></header>
+    <p class="muted small">They tapped “Forgot password?”. Check it’s really them, set a new password and tell them in person.</p>
+    <ul class="rows">${state.passwordRequests.map((r) => html`<li class="request-row" data-key="${r.id}">
+      <div class="grow"><b>${r.name}</b><small class="muted">${roleName(r.role)} · asked ${new Date(r.created).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</small></div>
+      <button type="button" class="btn ghost" data-act="dismiss-pass" data-id="${r.id}">Dismiss</button>
+      <button type="button" class="btn primary" data-act="reset-pass" data-id="${r.user_id}">${ic('key', 16)}<span>Set password</span></button>
+    </li>`)}</ul>
+  </section>` : ''}
+  ${owner && state.accountRequests.length ? html`<section class="panel">
+    <header class="panel-head"><h2>${secIcon('team', 'amber')}Account requests <span class="count">${state.accountRequests.length}</span></h2></header>
     <p class="muted small">Confirm each name with the employee before creating an account.</p>
     <ul class="rows">${state.accountRequests.map(r => html`<li class="request-row" data-key="${r.id}">
       <div class="grow"><b>${r.first_name} ${r.last_name}</b><small class="muted">${new Date(r.created).toLocaleDateString()}</small></div>
@@ -239,25 +285,87 @@ function teamTab() {
     </li>`)}</ul>
   </section>` : ''}
   <section class="panel">
-    <header class="panel-head"><h2>People <span class="count">${everyone.filter((u) => u.active).length}</span></h2></header>
-    <ul class="rows team-list">${everyone.map((u) => html`<li data-key="${u.id}"><button class="row-btn" type="button" data-act="edit-user" data-id="${u.id}">
-      <i class="dot" style="--c:${u.color || '#5f6b66'}" title="Schedule color"></i>
-      <span class="grow"><b>${u.name}${u.id === me().id ? ' (you)' : ''}</b><span class="muted">${roleName(u.role)} · ${u.username}</span></span>
-      <span class="row-meta">${status(u)}</span>${ic('right', 17)}
-    </button></li>`)}</ul>
-    <dl class="roles">
-      <div><dt>Owner</dt><dd>Everything, including company settings, team and import.</dd></div>
-      <div><dt>Supervisor</dt><dd>Clients, jobs, schedule, estimates, invoices, stats and hours.</dd></div>
-      <div><dt>Crew</dt><dd>Their schedule, clock in and out, start and finish their jobs, notes. No prices.</dd></div>
-    </dl>
+    <header class="panel-head"><h2>${secIcon('team', 'green')}People <span class="count">${everyone.filter((u) => u.active).length}</span></h2></header>
+    ${owner ? '' : html`<p class="muted small">You can set new passwords for crew and crew leads. The owner manages everything else.</p>`}
+    <ul class="rows team-list">${everyone.map((u) => {
+      const can = owner || resettable(u);
+      const inner = html`<i class="dot" style="--c:${u.color || '#5f6b66'}" title="Schedule color"></i>
+        <span class="grow"><b>${u.name}${u.id === me().id ? ' (you)' : ''}</b><span class="muted">${roleName(u.role)}${owner && u.username ? ` · ${u.username}` : ''}</span></span>
+        <span class="row-meta">${status(u)}</span>${can ? ic('right', 17) : ''}`;
+      return html`<li data-key="${u.id}">${can
+        ? html`<button class="row-btn" type="button" data-act="edit-user" data-id="${u.id}">${inner}</button>`
+        : html`<div class="row-btn is-static">${inner}</div>`}</li>`;
+    })}</ul>
   </section>
   <section class="panel">
-    <header class="panel-head"><h2>Crews <span class="count">${crews().length}</span></h2>
-      <button class="btn" type="button" data-act="add-crew">${ic('plus', 18)}<span>Add a crew</span></button></header>
+    <header class="panel-head"><h2>${secIcon('team', 'blue')}Crews <span class="count">${crews().length}</span></h2>
+      ${owner ? html`<button class="btn sm" type="button" data-act="add-crew">${ic('plus', 16)}<span>Add a crew</span></button>` : ''}</header>
     <p class="muted small">A crew is a group you can add to a job with one tap.</p>
-    ${crews().length ? html`<ul class="rows">${crews().map((c) => html`<li data-key="${c.id}"><button class="row-btn" type="button" data-act="edit-crew" data-id="${c.id}">
-      <i class="dot" style="--c:${c.color || '#5f6b66'}"></i><span class="grow"><b>${c.name}</b><span class="muted">${c.members.map((m) => db.users.get(m)?.name).filter(Boolean).join(', ') || 'Nobody yet'}</span></span>${ic('edit', 16)}</button></li>`)}</ul>` : ''}
-  </section>`;
+    ${crews().length ? html`<ul class="rows">${crews().map((c) => {
+      const inner = html`<i class="dot" style="--c:${c.color || '#5f6b66'}"></i><span class="grow"><b>${c.name}</b><span class="muted">${c.members.map((m) => db.users.get(m)?.name).filter(Boolean).join(', ') || 'Nobody yet'}</span></span>`;
+      return html`<li data-key="${c.id}">${owner ? html`<button class="row-btn" type="button" data-act="edit-crew" data-id="${c.id}">${inner}${ic('right', 17)}</button>` : html`<div class="row-btn is-static">${inner}</div>`}</li>`;
+    })}</ul>` : ''}
+  </section>
+  ${whoCanDoWhat()}`;
+}
+
+// Set a new password for someone else (owner: anyone; supervisor: crew and crew leads).
+function passwordSheet(id) {
+  const u = db.users.get(id);
+  const d = { password: '', again: '' };
+  const s = { title: () => (u ? `New password for ${u.name}` : 'New password') };
+  s.render = () => (u ? html`<form class="form" id="pw-form" data-form="pw" autocomplete="off" novalidate>
+    <p class="muted">${roleName(u.role)}. Make sure it’s really them, then tell them the new password in person. Their phones are signed out.</p>
+    <label class="field"><span>New password (8 or more characters)</span><input name="password" type="password" autocomplete="new-password" minlength="8" data-in="p" autofocus></label>
+    <label class="field"><span>Type it again</span><input name="again" type="password" autocomplete="new-password" minlength="8" data-in="p"></label>
+    <p class="form-error" role="alert"></p>
+  </form>` : html`<p class="muted">This person isn’t on the team anymore.</p>`);
+  s.foot = () => html`<button class="btn" type="button" data-act="close-sheet">Cancel</button>${u ? html`<button class="btn primary" type="submit" form="pw-form">${ic('key', 18)}<span>Set password</span></button>` : ''}`;
+  s.input = { p: (el) => { d[el.name] = el.value; } };
+  s.forms = {
+    pw: (form) => busy(form.ownerDocument.querySelector('[form="pw-form"]'), async () => {
+      const err = form.querySelector('.form-error');
+      if (d.password.length < 8) { err.textContent = 'Use 8 or more characters.'; return; }
+      if (d.password !== d.again) { err.textContent = 'The two passwords don’t match.'; return; }
+      await api.post('password', { id, password: d.password });
+      await sync();
+      closeSheet();
+      toast(`New password set for ${u.name}. Tell them in person.`);
+    }),
+  };
+  return s;
+}
+
+// Spreadsheet export (CSV opens in Excel, Numbers and Google Sheets).
+function csvCell(v) {
+  const t = v == null ? '' : String(v);
+  return /[",\n\r]/.test(t) || /^[=+\-@]/.test(t) ? `"${(/^[=+\-@]/.test(t) ? "'" : '') + t.replace(/"/g, '""')}"` : t;
+}
+function exportCsv(kind) {
+  const money = (c) => (c == null ? '' : (c / 100).toFixed(2));
+  const place = (id) => db.places.get(id);
+  const firstPlace = (cid) => [...db.places.values()].find((p) => p.client_id === cid);
+  const client = (id) => db.clients.get(id)?.name || '';
+  let head = [];
+  let rows = [];
+  if (kind === 'clients') {
+    head = ['Name', 'Phone', 'Email', 'Address', 'City', 'State', 'ZIP', 'Status', 'Notes'];
+    rows = [...db.clients.values()].map((c) => { const p = firstPlace(c.id) || {}; return [c.name, c.phone, c.email, p.address, p.city, p.state, p.zip, c.status, c.notes]; });
+  } else if (kind === 'jobs') {
+    head = ['Job', 'Client', 'Address', 'Service', 'What', 'Status', 'Date', 'Time', 'Crew', 'Total', 'Done', 'Notes'];
+    rows = [...db.jobs.values()].map((j) => { const p = place(j.place_id) || firstPlace(j.client_id) || {}; return [j.no, client(j.client_id), [p.address, p.city].filter(Boolean).join(', '), db.services.get(j.service_id)?.name, j.title, j.status, j.date, j.time, (j.people || []).map((id) => db.users.get(id)?.name).filter(Boolean).join('; '), money(j.total), j.done, j.notes]; });
+  } else {
+    head = ['Invoice', 'Client', 'Issued', 'Due', 'Status', 'Total', 'Paid on', 'Paid how'];
+    rows = [...db.invoices.values()].map((i) => [i.no, client(i.client_id), i.issued, i.due, i.status, money(i.total), i.paid, i.paid_how]);
+  }
+  const text = [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' }));
+  a.download = `${kind}-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  toast(`${rows.length} ${kind} saved as a spreadsheet.`);
 }
 
 function userSheet(id, request = null) {
@@ -274,7 +382,7 @@ function userSheet(id, request = null) {
     <label class="field"><span>Name</span><input name="name" value="${d.name}" maxlength="80" data-in="f" autofocus></label>
     <div class="grid2">
       <label class="field"><span>Username</span><input name="username" value="${d.username}" maxlength="40" autocapitalize="none" spellcheck="false" data-in="f"><small class="muted">What they type to sign in.</small></label>
-      <label class="field"><span>Role</span><select name="role" data-in="f"${raw(self ? ' disabled' : '')}>${['crew', 'supervisor', 'owner'].map((r) => html`<option value="${r}"${raw(r === d.role ? ' selected' : '')}>${roleName(r)}</option>`)}</select></label>
+      <label class="field"><span>Role</span><select name="role" data-in="f"${raw(self ? ' disabled' : '')}>${['crew', 'lead', 'supervisor', 'owner'].map((r) => html`<option value="${r}"${raw(r === d.role ? ' selected' : '')}>${roleName(r)}</option>`)}</select></label>
     </div>
     <label class="field"><span>Phone</span><input name="phone" type="tel" value="${d.phone}" maxlength="40" data-in="f"></label>
     ${swatches('color', COLORS, d.color, 'Color on the schedule')}
@@ -490,7 +598,7 @@ function dataTab() {
         <p class="muted small">They’ll need a password before they can sign in (Team and crews → Edit).</p>
         <table class="table"><tbody>${imp.people.map((x) => html`<tr><td><b>${x.name}</b> <span class="muted small">${x.oldRole || ''}</span></td>
           <td><select data-change="import-role" data-id="${x.id}" aria-label="Role for ${x.name}">
-            ${[['me', 'This is me'], ['owner', 'Owner'], ['supervisor', 'Supervisor'], ['crew', 'Crew'], ['skip', 'Don’t import']].map(([v, l]) => html`<option value="${v}"${raw(v === x.choice ? ' selected' : '')}>${l}</option>`)}
+            ${[['me', 'This is me'], ['owner', 'Owner'], ['supervisor', 'Supervisor'], ['lead', 'Crew lead'], ['crew', 'Crew'], ['skip', 'Don’t import']].map(([v, l]) => html`<option value="${v}"${raw(v === x.choice ? ' selected' : '')}>${l}</option>`)}
           </select></td></tr>`)}</tbody></table>` : ''}
       <label class="check"><input type="checkbox" data-change="copy-company"${raw(imp.copyCompany ? ' checked' : '')}> Also copy company details (name, phone, address, tax, terms)</label>
       <p class="muted small">Services are matched by their words: EAB, lawn, landscaping, treatments, and everything else goes to “${services().find((s) => /tree/i.test(s.name))?.name || services()[0]?.name || 'the first service'}”. Importing the same file again updates instead of duplicating.</p>
@@ -504,7 +612,7 @@ function dataTab() {
   }
   const done = imp.done;
   return html`<section class="panel narrow">
-    <header class="panel-head"><h2>Move your CanopyPin data here</h2></header>
+    <header class="panel-head"><h2>${secIcon('upload', 'violet')}Move your CanopyPin data here</h2></header>
     ${done ? html`<div class="import-done">
         <p><b>Done.</b> Here’s what came over:</p>
         <ul class="plan-list">${Object.entries(done.result).map(([k, v]) => html`<li><b>${v.imported}</b> ${k}${v.skipped ? html` <span class="muted">(${v.skipped} skipped)</span>` : ''}</li>`)}</ul>
@@ -521,7 +629,16 @@ function dataTab() {
       ${preview}`}
   </section>
   <section class="panel narrow">
-    <header class="panel-head"><h2>Backup</h2></header>
+    <header class="panel-head"><h2>${secIcon('download', 'green')}Export to a spreadsheet</h2></header>
+    <p class="muted">CSV files open in Excel, Numbers or Google Sheets. Good for your accountant or a mailing list.</p>
+    <div class="link-row export-row">
+      <button type="button" class="btn" data-act="export-csv" data-v="clients">${ic('clients', 18)}<span>Clients</span></button>
+      <button type="button" class="btn" data-act="export-csv" data-v="jobs">${ic('schedule', 18)}<span>Jobs</span></button>
+      <button type="button" class="btn" data-act="export-csv" data-v="invoices">${ic('invoice', 18)}<span>Invoices</span></button>
+    </div>
+  </section>
+  <section class="panel narrow">
+    <header class="panel-head"><h2>${secIcon('database', 'gray')}Full backup</h2></header>
     <p class="muted">The ZIP includes records, photos and thumbnails. Passwords are excluded. Store it securely. For large backups use desktop Chrome or Edge.</p>
     <button type="button" class="btn primary" data-act="backup">${ic('download', 18)}<span>Save ZIP with photos</span></button> <a class="btn" href="/api/export" download>Records only (JSON)</a>
   </section>`;
