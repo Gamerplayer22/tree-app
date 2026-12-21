@@ -117,8 +117,7 @@ function paintSheet() {
   dlg.classList.toggle('wide', Boolean(typeof sheet.wide === 'function' ? sheet.wide() : sheet.wide));
   morph(dlg, html`<div class="sheet-in">
     <header class="sheet-head">
-      <h2 id="sheet-title" tabindex="-1">${sheet.title()}</h2>
-      ${sheet.headExtra?.() || ''}
+      <div class="sheet-t"><h2 id="sheet-title" tabindex="-1">${sheet.title()}</h2>${sheet.headExtra?.() || ''}</div>
       <button class="icon-btn" type="button" data-act="close-sheet" aria-label="Close">${raw(icon('x'))}</button>
     </header>
     <div class="sheet-body">${sheet.render()}</div>

@@ -107,7 +107,6 @@ function shell() {
     <header class="toolbar">
       <div class="toolbar-in">
         <a class="brand" href="#/"><span class="brand-mark">${raw(icon('tree', 30))}</span><span id="brand"></span></a>
-        <div id="mobile-heading"></div>
         <nav aria-label="Main">${navLinks('nav-link')}</nav>
         <div class="account" id="account"></div>
       </div>
@@ -134,10 +133,12 @@ function paintTop() {
   const v = current.view;
   morph(document.getElementById('account'), html`${shiftButton()}
     <a href="#/settings" aria-label="Your account" title="${state.me.name} · ${roleName(state.me.role)}">${avatar(state.me.id, 42)}</a>`);
-  morph(document.getElementById('mobile-heading'), v.mobileHeading?.(current.p) || '');
-  const heading = !['home', 'map'].includes(current.name);
+  // One compact heading for every screen: title, a muted count, and the add action on the right.
+  const heading = !v.noHeading?.(current.p);
+  const count = state.ready ? v.count?.(current.p) : null;
   morph(top, html`${state.offline ? html`<div class="offline" role="status">Offline · Changes can’t be saved. Reconnect and try again.</div>` : ''}
-    ${heading ? html`<div class="page-heading"><h1>${current.name === 'clients' ? 'Clients' : v.title(current.p)}</h1>${v.actions?.(current.p) || ''}</div>` : ''}`);
+    ${heading ? html`<div class="page-heading"><h1>${v.heading ? v.heading(current.p) : v.title(current.p)}${count != null && count !== '' ? html`<span class="h-count">${count}</span>` : ''}</h1>
+      ${v.actions ? html`<div class="h-acts">${v.actions(current.p)}</div>` : ''}</div>` : ''}`);
 }
 
 function paint() {
@@ -145,13 +146,15 @@ function paint() {
   const brand = document.getElementById('brand');
   if (brand) brand.textContent = state.settings.company || 'Tree App';
   document.title = `${current.view.title(current.p)} · ${state.settings.company || 'Tree App'}`;
-  paintTop();
   const el = document.getElementById('view');
   if (!state.ready) {
+    paintTop();
     morph(el, html`<div class="empty" role="status">Loading your work…<button class="btn" data-act="refresh">Retry</button></div>`);
     return;
   }
   morph(el, current.view.render(current.p));
+  // The heading comes after the screen so it can show counts the screen just worked out.
+  paintTop();
   current.view.after?.(el, current.p);
   for (const a of document.querySelectorAll('[data-nav]')) {
     if (a.dataset.nav === current.name) a.setAttribute('aria-current', 'page');

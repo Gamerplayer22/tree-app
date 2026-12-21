@@ -89,7 +89,12 @@ function jobSheet(id, prefill = {}) {
     const j = job();
     return j ? (j.title || db.services.get(j.service_id)?.name || 'Job') : 'Job removed';
   };
-  s.headExtra = () => (!s.editing && job()?.no ? html`<span class="muted small">${docNo(job().no)}</span>` : '');
+  s.headExtra = () => {
+    const j = !s.editing && job();
+    if (!j) return '';
+    const bits = [j.no ? `Job ${docNo(j.no)}` : '', db.clients.get(j.client_id)?.name || ''].filter(Boolean).join(' · ');
+    return bits ? html`<span class="sheet-sub">${bits}</span>` : '';
+  };
   s.render = () => {
     const j = job();
     if (s.id && !j) return empty('This job was removed.', 'Someone else may have deleted it.');

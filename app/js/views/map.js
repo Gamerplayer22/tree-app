@@ -1,6 +1,6 @@
 // Map: every client house, colored by where its work stands (or by service),
 // with a list of what's in view beside it.
-import { html, raw, placeLine, mapsLink, relDay } from '../util.js';
+import { html, raw, placeLine, mapsLink, relDay, fold, plural } from '../util.js';
 import {
   db, isOffice, services, placeStage, placeServices, jobsOf, save, changed, clientName,
 } from '../store.js';
@@ -22,6 +22,7 @@ const ui = {
   bounds: null,
   fitted: false,
   limit: 80,
+  q: '',
 };
 let map = null;
 
@@ -39,9 +40,17 @@ function allPoints() {
   return out;
 }
 
-function shown(points) {
-  return points.filter((p) => ui.stages.has(p.stage) && (!ui.svc.size || p.svc.some((id) => ui.svc.has(id))));
+function matchesQuery(p) {
+  if (!ui.q) return true;
+  const q = fold(ui.q.trim());
+  return fold(`${p.client.name} ${placeLine(p.place)} ${p.client.phone || ''}`).includes(q);
 }
+
+function shown(points) {
+  return points.filter((p) => ui.stages.has(p.stage) && (!ui.svc.size || p.svc.some((id) => ui.svc.has(id))) && matchesQuery(p));
+}
+
+const activeFilters = () => (ui.stages.size < 3 ? 1 : 0) + (ui.svc.size ? 1 : 0);
 
 function colored(points) {
   return points
@@ -56,6 +65,7 @@ function colored(points) {
 
 export default {
   title: () => 'Map',
+  noHeading: () => true,
   enter: (p) => {
     ui.limit = 80;
     if (p.q.place) {
@@ -76,30 +86,14 @@ export default {
     for (const p of pts) if (!ui.svc.size || p.svc.some((id) => ui.svc.has(id))) counts[p.stage]++;
     const vis = shown(pts);
     const missing = [...db.places.values()].filter((pl) => pl.lat == null && db.clients.get(pl.client_id)?.status !== 'inactive').length;
+    const active = activeFilters();
+    const listCount = (ui.q ? vis : vis.filter(inView)).length;
     return html`<div class="mapview ${ui.list ? 'list-open' : ''}">
-      <div class="map-bar${ui.filters ? ' expanded' : ''}">
-        <div class="chips scroll map-stages" role="group" aria-label="Show">
-          ${['request', 'process', 'good'].map((k) => html`<button type="button" class="chip" data-act="stage" data-v="${k}" aria-pressed="${ui.stages.has(k)}" title="${STAGE[k].hint}">
-            <i class="dot" style="--c:${STAGE_COLOR[k]}"></i>${STAGE[k].label} <span class="muted">${counts[k]}</span></button>`)}
-        </div>
-        <div id="map-services" class="chips scroll map-svcs" role="group" aria-label="Services">
-          <button type="button" class="chip" data-act="svc" data-v="" aria-pressed="${!ui.svc.size}">All services</button>
-          ${services().map((s) => html`<button type="button" class="chip" data-act="svc" data-v="${s.id}" aria-pressed="${ui.svc.has(s.id)}"><i class="dot" style="--c:${s.color}"></i>${s.name}</button>`)}
-        </div>
-        <div class="map-tools">
-          <div class="seg" role="group" aria-label="Color pins by">
-            <button type="button" data-act="color" data-v="stage" aria-pressed="${ui.colorBy === 'stage'}">By status</button>
-            <button type="button" data-act="color" data-v="service" aria-pressed="${ui.colorBy === 'service'}">By service</button>
-          </div>
-          <button type="button" class="btn sm map-filter${ui.svc.size ? ' has-filter' : ''}" data-act="map-filter" aria-controls="map-services" aria-expanded="${ui.filters}">${ic('filter', 16)}<span>Services${ui.svc.size ? ' (' + ui.svc.size + ')' : ''}</span></button>
-          <button type="button" class="btn sm list-toggle" data-act="toggle-list" aria-expanded="${ui.list}">${ic(ui.list ? 'map' : 'list', 16)}<span>${ui.list ? 'Map' : 'List'}</span></button>
-        </div>
-      </div>
       <div class="map-wrap">
         <div id="mm" class="mm-host" data-keep></div>
         <div class="map-ctrls">
-          <button type="button" class="icon-btn" data-act="zoom" data-v="1" aria-label="Zoom in">${ic('plus', 20)}</button>
-          <button type="button" class="icon-btn" data-act="zoom" data-v="-1" aria-label="Zoom out">${ic('minus', 20)}</button>
+          <button type="button" class="icon-btn map-zoom" data-act="zoom" data-v="1" aria-label="Zoom in">${ic('plus', 20)}</button>
+          <button type="button" class="icon-btn map-zoom" data-act="zoom" data-v="-1" aria-label="Zoom out">${ic('minus', 20)}</button>
           <button type="button" class="icon-btn" data-act="fit" aria-label="Show all houses">${ic('map', 20)}</button>
           <button type="button" class="icon-btn" data-act="locate" aria-label="Where am I">${ic('locate', 20)}</button>
         </div>
@@ -107,7 +101,30 @@ export default {
         <div id="map-pop" class="map-pop" data-keep hidden></div>
         ${pts.length ? '' : html`<div class="map-empty"><p><b>No houses on the map yet.</b></p><p class="muted">Clients show up here once their address is found.${missing ? ` ${missing} address${missing === 1 ? '' : 'es'} still need a spot.` : ''}</p></div>`}
       </div>
-      <aside class="map-list" aria-label="Houses in view">${listPanel(vis, missing)}</aside>
+      <div class="map-float">
+        <label class="map-search">${ic('search', 20)}
+          <input type="search" placeholder="Search houses" aria-label="Search houses by client, address or phone" value="${ui.q}" data-in="map-q" autocomplete="off">
+          <button type="button" class="icon-btn map-filter-btn${active ? ' has-filter' : ''}" data-act="map-filter" aria-controls="map-filters" aria-expanded="${ui.filters}" aria-label="Filters${active ? `, ${active} on` : ''}">${ic('tune', 20)}${active ? html`<i class="badge">${active}</i>` : ''}</button>
+        </label>
+        <div class="map-chips" role="group" aria-label="Show">
+          ${['request', 'process', 'good'].map((k) => html`<button type="button" class="chip" data-act="stage" data-v="${k}" aria-pressed="${ui.stages.has(k)}" title="${STAGE[k].hint}"><i class="dot" style="--c:${STAGE_COLOR[k]}"></i>${STAGE[k].label} <span class="muted">${counts[k]}</span></button>`)}
+          <button type="button" class="chip${ui.svc.size || ui.colorBy === 'service' ? ' on' : ''}" data-act="map-filter" aria-expanded="${ui.filters}">Services${ui.svc.size ? ` · ${ui.svc.size}` : ''} ${ic(ui.filters ? 'up' : 'down', 15)}</button>
+        </div>
+        ${ui.filters ? html`<div id="map-filters" class="map-panel">
+          <div class="seg seg-row" role="group" aria-label="Color pins by">
+            <button type="button" data-act="color" data-v="stage" aria-pressed="${ui.colorBy === 'stage'}">Color by status</button>
+            <button type="button" data-act="color" data-v="service" aria-pressed="${ui.colorBy === 'service'}">Color by service</button>
+          </div>
+          <div class="chips map-svcs" role="group" aria-label="Services">
+            <button type="button" class="chip" data-act="svc" data-v="" aria-pressed="${!ui.svc.size}">All services</button>
+            ${services().map((s) => html`<button type="button" class="chip" data-act="svc" data-v="${s.id}" aria-pressed="${ui.svc.has(s.id)}"><i class="dot" style="--c:${s.color}"></i>${s.name}</button>`)}
+          </div>
+        </div>` : ''}
+      </div>
+      <aside class="map-list" aria-label="Houses">
+        <button type="button" class="map-sheet-handle" data-act="toggle-list" aria-expanded="${ui.list}"><i class="grab" aria-hidden="true"></i><span><b>${listCount}</b> ${listCount === 1 ? 'house' : 'houses'} ${ui.q ? 'found' : 'in view'}</span></button>
+        <div class="map-list-body">${listPanel(vis, missing)}</div>
+      </aside>
     </div>`;
   },
   after: (el) => {
@@ -144,6 +161,15 @@ export default {
     map.select(ui.sel);
     renderPopup();
   },
+  input: {
+    'map-q': (el) => {
+      const had = Boolean(ui.q);
+      ui.q = el.value;
+      ui.limit = 80;
+      if (!had && ui.q && window.matchMedia('(max-width: 899px)').matches) ui.list = true;
+      changed();
+    },
+  },
   on: {
     stage: (el) => {
       const k = el.dataset.v;
@@ -165,8 +191,6 @@ export default {
     },
     color: (el) => {
       ui.colorBy = el.dataset.v;
-      ui.filters = ui.colorBy === 'service';
-      if (ui.filters) ui.list = false;
       changed();
     },
     layer: (el) => {
@@ -220,8 +244,8 @@ function inView(p) {
 }
 
 function listPanel(vis, missing) {
-  const rows = vis.filter(inView).sort((a, b) => ORDER[b.stage] - ORDER[a.stage] || a.client.name.localeCompare(b.client.name));
-  return html`<p class="map-list-head"><b>${rows.length}</b> ${rows.length === 1 ? 'house' : 'houses'} in view${missing && isOffice() ? html` · <span class="muted">${missing} not on the map</span>` : ''}</p>
+  const rows = (ui.q ? vis : vis.filter(inView)).sort((a, b) => ORDER[b.stage] - ORDER[a.stage] || a.client.name.localeCompare(b.client.name));
+  return html`<p class="map-list-head"><b>${rows.length}</b> ${rows.length === 1 ? 'house' : 'houses'} ${ui.q ? 'found' : 'in view'}${missing && isOffice() ? html` · <span class="muted">${missing} not on the map</span>` : ''}</p>
     <ul class="rows">${rows.slice(0, ui.limit).map((p) => html`<li data-key="${p.id}"><button type="button" class="row-btn" data-act="list-pick" data-id="${p.id}"${raw(p.id === ui.sel ? ' aria-current="true"' : '')}>
       <i class="dot" style="--c:${STAGE_COLOR[p.stage]}" title="${STAGE[p.stage].label}"></i>
       <span class="grow"><b>${p.client.name}</b><span class="muted">${placeLine(p.place)}</span></span>

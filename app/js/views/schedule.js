@@ -3,7 +3,7 @@
 import {
   html, raw, today, addDays, addMonths, weekStart, parseDay, iso, fmtDay, fmtTime, relDay, plural,
 } from '../util.js';
-import { db, state, save, isOffice, jobsOn, team, clientName, changed, placeOfJob } from '../store.js';
+import { db, state, save, isOffice, jobsOn, team, clientName, changed, placeOfJob, userName } from '../store.js';
 import { svcDot, people, jobLabel, empty, ic, toast, fail } from '../ui.js';
 
 const ui = { mode: 'week', d: today(), who: null, day: null, pool: false };
@@ -29,7 +29,7 @@ function toSchedule() {
 
 export default {
   title: () => 'Schedule',
-  actions: () => (isOffice() ? html`<button class="btn primary" type="button" data-act="new-job" data-date="${ui.mode === 'week' ? ui.d : ui.day || today()}">${ic('plus', 18)}<span>New job</span></button>` : ''),
+  actions: () => (isOffice() ? html`<button class="btn primary add" type="button" aria-label="New job" data-act="new-job" data-date="${ui.mode === 'week' ? ui.d : ui.day || today()}">${ic('plus', 20)}<span>New job</span><span class="short">Job</span></button>` : ''),
   enter: (p) => {
     if (p.q.d && /^\d{4}-\d{2}-\d{2}$/.test(p.q.d)) ui.d = p.q.d;
     if (p.q.view === 'month' || p.q.view === 'week') ui.mode = p.q.view;
@@ -51,22 +51,26 @@ export default {
     const pool = isOffice() ? toSchedule() : [];
     return html`<div class="sched ${pool.length && ui.pool ? 'pool-open' : ''}">
       <div class="sched-bar">
-        <div class="seg" role="group" aria-label="View">
+        <div class="day-bar">
+          <p class="day-date">${rangeTitle()}</p>
+          <div class="day-step" role="group" aria-label="Change ${ui.mode}">
+            <button type="button" class="icon-btn" data-act="step" data-v="-1" aria-label="Previous ${ui.mode}">${ic('left', 20)}</button>
+            <button type="button" class="btn sm" data-act="today">Today</button>
+            <button type="button" class="icon-btn" data-act="step" data-v="1" aria-label="Next ${ui.mode}">${ic('right', 20)}</button>
+          </div>
+        </div>
+        <div class="seg seg-row" role="group" aria-label="View">
           <button type="button" data-act="mode" data-v="week" aria-pressed="${ui.mode === 'week'}">Week</button>
           <button type="button" data-act="mode" data-v="month" aria-pressed="${ui.mode === 'month'}">Month</button>
         </div>
-        <div class="stepper">
-          <button type="button" class="icon-btn" data-act="step" data-v="-1" aria-label="Back">${ic('left', 20)}</button>
-          <button type="button" class="btn sm" data-act="today">Today</button>
-          <button type="button" class="icon-btn" data-act="step" data-v="1" aria-label="Forward">${ic('right', 20)}</button>
-        </div>
-        <h2 class="sched-title">${rangeTitle()}</h2>
-        ${isOffice() ? html`<select aria-label="Whose jobs" data-change="who">
-          <option value=""${raw(who() === '' ? ' selected' : '')}>Everyone</option>
-          <option value="me"${raw(who() === 'me' ? ' selected' : '')}>Just me</option>
-          ${team().filter((u) => u.id !== state.me.id).map((u) => html`<option value="${u.id}"${raw(who() === u.id ? ' selected' : '')}>${u.name}</option>`)}
-        </select>` : ''}
-        ${pool.length ? html`<button type="button" class="btn sm" data-act="pool" aria-expanded="${ui.pool}">${ic('calplus', 16)}<span>To schedule</span> <span class="count">${pool.length}</span></button>` : ''}
+        ${isOffice() ? html`<div class="list-tools sched-tools">
+          <label class="search">${ic('team', 18)}<select aria-label="Whose jobs" data-change="who">
+            <option value=""${raw(who() === '' ? ' selected' : '')}>Everyone</option>
+            <option value="me"${raw(who() === 'me' ? ' selected' : '')}>Just me</option>
+            ${team().filter((u) => u.id !== state.me.id).map((u) => html`<option value="${u.id}"${raw(who() === u.id ? ' selected' : '')}>${u.name}</option>`)}
+          </select></label>
+          ${pool.length ? html`<button type="button" class="btn filter-toggle${ui.pool ? ' has-filter' : ''}" data-act="pool" aria-expanded="${ui.pool}">${ic('calplus', 18)}To schedule <span class="count">${pool.length}</span></button>` : ''}
+        </div>` : ''}
       </div>
       <div class="sched-body">
         ${ui.mode === 'week' ? week() : month()}
@@ -139,7 +143,7 @@ function card(job, compact = false) {
     <b class="sj-name">${clientName(job.client_id)}</b>
     ${compact ? '' : html`<span class="sj-what">${job.title || svc?.name || 'Job'}</span>`}
     ${compact || !(place?.address || place?.city) ? '' : html`<span class="sj-where">${place.address || place.city}</span>`}
-    ${(job.people || []).length ? html`<span class="sj-people">${people(job.people, 4)}</span>` : html`<span class="sj-nobody">Nobody yet</span>`}
+    ${(job.people || []).length ? html`<span class="sj-people">${people(job.people, 4)}<span class="sj-names">${job.people.map((id) => userName(id).split(' ')[0]).slice(0, 3).join(', ')}${job.people.length > 3 ? ` +${job.people.length - 3}` : ''}</span></span>` : html`<span class="sj-nobody">Nobody yet</span>`}
   </button>`;
 }
 

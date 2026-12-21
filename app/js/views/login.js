@@ -49,9 +49,9 @@ const passField = (label, autocomplete) => html`<div class="field">
 
 function loginForm(company) {
   return html`<main class="auth">
+    <header class="auth-brand"><span class="auth-logo">${raw(icon('tree', 30))}</span><b>${company || 'Tree App'}</b></header>
     <form class="auth-card" novalidate>
-      <div class="auth-mark">${raw(icon('tree', 28))}</div>
-      <h1>${company ? `Sign in to ${company}` : 'Sign in'}</h1>
+      <h1>Sign in</h1>
       <label class="field"><span>Username</span>
         <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
       </label>

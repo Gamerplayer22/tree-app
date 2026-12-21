@@ -13,13 +13,33 @@ import { svcDot, people, jobLabel, empty, ic, avatar, busy, toast } from '../ui.
 import { payState, payLabel } from './job.js';
 
 const show = { est: false, inv: false };
+let nextWatch = null;
 let selectedDay = '';
 let status = '';
 const filters = [['', 'All jobs'], ['scheduled', 'Scheduled'], ['in_progress', 'Working'], ['done', 'Done']];
 
+const viewDay = () => (selectedDay && selectedDay !== today() ? selectedDay : today());
+function dayName(day) {
+  const rel = relDay(day);
+  return ['Today', 'Tomorrow', 'Yesterday'].includes(rel) ? rel : fmtDay(day, { weekday: 'long' });
+}
+
 export default {
   title: () => 'Home',
+  heading: () => (isOffice() ? dayName(viewDay()) : 'My day'),
+  count: () => (isOffice() ? null : plural(jobsOn(today()).filter(visibleJob).length, 'job')),
+  actions: () => (isOffice() ? html`<button class="btn primary add" type="button" aria-label="New job" data-act="new-job" data-date="${selectedDay}">${ic('plus', 20)}<span>New job</span><span class="short">Job</span></button>` : ''),
   render: () => (isOffice() ? officeHome() : crewHome()),
+  // The pinned "Start next job" button only shows once that job's own Start button has scrolled away.
+  after: (el) => {
+    nextWatch?.disconnect();
+    const bar = el.querySelector('.next-bar');
+    const target = bar && el.querySelector(`.job-card[data-key="${bar.dataset.for}"] [data-act="start"]`);
+    if (!target || typeof IntersectionObserver !== 'function') return bar?.classList.remove('away');
+    nextWatch = new IntersectionObserver(([e]) => bar.classList.toggle('away', e.isIntersecting), { rootMargin: '0px 0px -90px 0px' });
+    nextWatch.observe(target);
+  },
+  leave: () => nextWatch?.disconnect(),
   enter: () => { selectedDay = status = ''; },
   on: {
     'day-step': (el) => {
@@ -57,29 +77,31 @@ export default {
 };
 
 function dayHeader(day, jobs) {
-  return html`<div class="workday-head">
-    <div class="day-selector">
-      <button aria-label="Previous day" data-act="day-step" data-delta="-1">${ic('left')}</button>
-      <button aria-label="Next day" data-act="day-step" data-delta="1">${ic('right')}</button>
+  const rel = dayName(day);
+  const date = fmtDay(day, ['Today', 'Tomorrow', 'Yesterday'].includes(rel) ? { weekday: 'long', month: 'long', day: 'numeric' } : { month: 'long', day: 'numeric', year: 'numeric' });
+  return html`<div class="day-bar">
+      <p class="day-date">${date}</p>
+      <div class="day-step" role="group" aria-label="Change day">
+        <button class="icon-btn" type="button" aria-label="Previous day" data-act="day-step" data-delta="-1">${ic('left', 20)}</button>
+        <button class="btn sm" type="button" data-act="day-step" data-delta="0" aria-pressed="${!selectedDay}">Today</button>
+        <button class="icon-btn" type="button" aria-label="Next day" data-act="day-step" data-delta="1">${ic('right', 20)}</button>
+      </div>
     </div>
-    <div class="day-title">
-      ${selectedDay ? html`<h1>${fmtDay(day)}</h1>
-        <button class="link" data-act="day-step" data-delta="0">${ic('undo', 16)}Today</button>`
-        : html`<h1>Today<small>${fmtDay(day, { weekday: 'long', month: 'short', day: 'numeric' })}</small></h1>`}
-    </div>
-    <div class="day-filters" role="group" aria-label="Filter jobs by status">
-      ${filters.map(([value, label]) => html`<button data-act="day-filter" data-status="${value}" aria-pressed="${value === status}">
-        ${label}<span>${value ? jobs.filter(j => j.status === value).length : jobs.length}</span>
+    <div class="seg day-filters" role="group" aria-label="Filter jobs by status">
+      ${filters.map(([value, label]) => html`<button type="button" data-act="day-filter" data-status="${value}" aria-pressed="${value === status}">
+        ${value ? label : 'All'}<span>${value ? jobs.filter(j => j.status === value).length : jobs.length}</span>
       </button>`)}
-    </div>
-    <button class="btn primary add-job" type="button" data-act="new-job" data-date="${selectedDay}">${ic('plus', 21)}New job</button>
-  </div>`;
+    </div>`;
 }
 
 function jobCard(job, { actions = false } = {}) {
   const place = placeOfJob(job);
   const dir = mapsLink(place);
   const call = phoneLink(db.clients.get(job.client_id)?.phone);
+  // Housecall Pro's "On my way": one tap opens a ready-made text to the client (the phone sends it, no extra service).
+  const omw = actions && call && job.status === 'scheduled' && isMine(job)
+    ? `${call.replace('tel:', 'sms:')}?&body=${encodeURIComponent(`Hi, this is ${state.me.name.split(' ')[0]} from ${state.settings.company || 'the tree crew'}. I'm on my way to ${place ? placeLine(place).split(',')[0] : 'your place'}.`)}`
+    : '';
   const service = db.services.get(job.service_id);
   const team = job.people || [];
   const names = team.map(id => userName(id).split(' ')[0]);
@@ -92,42 +114,46 @@ function jobCard(job, { actions = false } = {}) {
       <span class="job-work"><b>${job.title || service?.name || 'Job'}</b>
         ${service && job.title ? svcDot(job.service_id, true) : ''}
       </span>
-      <span class="job-team">${people(team, 3)}<span>${team.length ? names.slice(0, 2).join(' & ') + (team.length > 2 ? ' +' + (team.length - 2) : '') : 'Unassigned'}</span></span>
+      <span class="job-team${team.length ? '' : ' nobody'}">${people(team, 3)}<span>${team.length ? names.slice(0, 2).join(' & ') + (team.length > 2 ? ' +' + (team.length - 2) : '') : 'Unassigned'}</span></span>
       <span class="state state-${job.status}">${jobLabel(job)}</span>
       ${ic('right', 19)}
     </button>
     ${actions && place?.notes ? html`<p class="site-info">${ic('alert', 19)}${place.notes}</p>` : ''}
     ${actions ? html`<div class="job-acts">
-      ${call ? html`<a class="btn" href="${call}" aria-label="Call ${clientName(job.client_id)}">${ic('phone', 21)}</a>` : ''}
+      ${call ? html`<a class="btn" href="${call}" aria-label="Call ${clientName(job.client_id)}">${ic('phone', 20)}Call</a>` : ''}
       ${dir ? html`<a class="btn" href="${dir}" target="_blank" rel="noopener">${ic('directions', 19)}Directions</a>` : ''}
       ${job.status === 'scheduled' && isMine(job) ? html`<button class="btn primary" type="button" data-act="start" data-id="${job.id}">${ic('play', 19)}Start job</button>` : ''}
       ${job.status === 'in_progress' && isMine(job) ? html`<button class="btn primary" type="button" data-act="finish" data-id="${job.id}">${ic('check', 20)}Mark done</button>` : ''}
     </div>
     <div class="field-tools">
-      <button type="button" class="link" data-act="job-note" data-id="${job.id}">${ic('edit', 17)}${job.notes ? 'Edit note' : 'Add note'}</button>
-      <label class="link file-btn">${ic('camera', 19)}Add photo<input type="file" accept="image/*" multiple data-change="photo-add" data-owner="jobs" data-id="${job.id}"></label>
+      ${omw ? html`<a class="link" href="${omw}">${ic('send', 17)}On my way</a>` : ''}
+      <button type="button" class="link" data-act="job-note" data-id="${job.id}">${ic('edit', 17)}Note</button>
+      <label class="link file-btn">${ic('camera', 19)}Photo<input type="file" accept="image/*" multiple data-change="photo-add" data-owner="jobs" data-id="${job.id}"></label>
     </div>` : ''}
   </article>`;
 }
 
-function section(title, count, body, extra = '', symbol = 'schedule') {
-  return html`<section class="panel">
-    <header class="panel-head"><h2>${ic(symbol, 20)}${title}${count != null ? html` <span class="count">${count}</span>` : ''}</h2>${extra}</header>
+function section(title, count, body, extra = '') {
+  return html`<section class="panel list-sec">
+    <header class="panel-head"><h2>${title}${count != null ? html` <span class="count">${count}</span>` : ''}</h2>${extra}</header>
     ${body}
   </section>`;
 }
 
 function moreButton(which, total, limit) {
   if (total <= limit) return '';
-  return html`<button class="link more" type="button" data-act="show-more" data-which="${which}">${show[which] ? 'Show less' : `Show all ${total}`}</button>`;
+  return html`<button class="link more" type="button" data-act="show-more" data-which="${which}" aria-expanded="${show[which]}">${show[which] ? 'Show less' : `View all ${total}`}</button>`;
 }
 
 function onTheClock() {
-  const open = [...db.times.values()].filter((t) => !t.end);
+  const open = [...db.times.values()].filter((t) => !t.end).sort((a, b) => a.start - b.start);
   if (!open.length) return '';
-  return html`<p class="on-clock">${ic('timer', 16)}<span>On the clock:</span>
-    ${open.map((t) => html`<span class="name-chip">${avatar(t.user_id, 22)} ${db.users.get(t.user_id)?.name.split(' ')[0] || '?'} <span class="muted">since ${fmtClock(t.start)}</span></span>`)}
-  </p>`;
+  return section('On the clock', open.length, html`<ul class="rows">
+    ${open.map((t) => html`<li data-key="${t.id}" class="row-btn clock-row">
+      <span class="grow"><b>${db.users.get(t.user_id)?.name || 'Someone'}</b><span class="muted">Since ${fmtClock(t.start)}</span></span>
+      <span class="row-meta"><b>${fmtHours(Date.now() - t.start)} h</b></span>
+    </li>`)}
+  </ul>`);
 }
 
 function officeHome() {
@@ -145,18 +171,32 @@ function officeHome() {
   const estRows = [...needEstimate.map((j) => ['need', j]), ...waiting.map((j) => ['wait', j])];
   const invRows = [...ready.map((j) => ['ready', j]), ...unpaid.map((i) => ['unpaid', i])];
 
+  const readyTotal = ready.reduce((sum, j) => sum + totals(j.items, j.tax).total, 0);
+  const overdue = unpaid.filter((i) => payState(i) === 'late').length;
+  const nobody = daily.filter((j) => !(j.people || []).length && !['done', 'canceled'].includes(j.status)).length;
+  const clocked = [...db.times.values()].filter((t) => !t.end).length;
+  const fact = (label, value, note = '', tone = '') => html`<div class="${tone}"><dt>${label}</dt><dd>${value}</dd>${note ? html`<small>${note}</small>` : ''}</div>`;
+
   return html`<div class="home-grid office-day">
+    <div class="day-main">
     ${isOwner() && state.accountRequests.length ? html`<a class="pending-link" href="#/settings/team">
       ${ic('team', 20)}${plural(state.accountRequests.length, 'account request')} pending <span>Review ${ic('right', 17)}</span>
     </a>` : ''}
     ${dayHeader(day, daily)}
-    <section aria-label="Daily schedule" class="agenda">
+    <dl class="day-stats" aria-label="This day at a glance">
+      ${fact(selectedDay ? 'Jobs' : 'Jobs today', daily.length, `${daily.filter((j) => j.status === 'in_progress').length} working · ${daily.filter((j) => j.status === 'done').length} done`)}
+      ${fact('Unassigned', nobody, nobody ? 'need a crew' : 'everyone has a crew', nobody ? 'warn' : '')}
+      ${fact('On the clock', clocked, clocked === 1 ? 'person' : 'people')}
+      ${fact('Ready to invoice', money(readyTotal), plural(ready.length, 'job'))}
+      ${fact('Unpaid', money(unpaidTotal), overdue ? `${overdue} overdue` : 'none overdue', overdue ? 'warn' : '')}
+    </dl>
+    <section aria-label="Jobs for ${fmtDay(day)}" class="agenda">
       ${tj.length ? html`<div class="agenda-labels"><span>Time</span><span>Client & location</span><span>Work</span><span>Crew</span><span>Status</span></div>
         <div class="job-list">${tj.map(j => jobCard(j))}</div>`
         : status ? empty('No matching jobs.', '', html`<button class="btn" data-act="day-filter" data-status="">Show all jobs</button>`)
         : empty('No jobs scheduled for this day.', '', html`<a class="btn" href="#/schedule?view=week&d=${day}">Open week</a>`)}
     </section>
-    ${onTheClock()}
+    </div>
     <div class="stack">
       ${section('Estimates', estRows.length, estRows.length ? html`<ul class="rows">
         ${estRows.slice(0, lim('est')).map(([kind, j]) => html`<li data-key="${j.id}"><button class="row-btn" type="button" data-act="job" data-id="${j.id}">
@@ -164,25 +204,26 @@ function officeHome() {
           <span class="grow"><b>${clientName(j.client_id)}</b><span class="muted">${j.title || db.services.get(j.service_id)?.name || 'Request'}</span></span>
           <span class="row-meta">${kind === 'need'
             ? html`<span class="state state-request">Needs estimate</span><small>${ageText(j.created)}</small>`
-            : html`<span class="state state-estimate">Sent, waiting</span><small>${j.est_sent ? relDay(j.est_sent) : ''}${j.total ? ` · ${money(j.total)}` : ''}</small>`}</span>
+            : html`<span class="state state-estimate">Sent</span><small>${j.total ? money(j.total) : ''}${j.est_sent ? ` · ${relDay(j.est_sent)}` : ''}</small>`}</span>
         </button></li>`)}
-      </ul>${moreButton('est', estRows.length, 5)}` : empty('No estimates waiting.'), '', 'estimate')}
+      </ul>${moreButton('est', estRows.length, 5)}` : empty('No estimates waiting.'))}
 
       ${section('Invoices', invRows.length, invRows.length ? html`<ul class="rows">
         ${invRows.slice(0, lim('inv')).map(([kind, x]) => (kind === 'ready'
           ? html`<li data-key="${x.id}"><div class="row-split">
               <button class="row-btn" type="button" data-act="job" data-id="${x.id}">${svcDot(x.service_id)}
                 <span class="grow"><b>${clientName(x.client_id)}</b><span class="muted">${x.title || 'Job'} · done ${relDay(x.done)}</span></span>
-                <span class="row-meta"><small>${money(totals(x.items, x.tax).total)}</small></span>
+                <span class="row-meta"><b>${money(totals(x.items, x.tax).total)}</b><span class="state state-done">Ready</span></span>
               </button>
               <button class="btn sm" type="button" data-act="invoice" aria-label="Create invoice for ${clientName(x.client_id)}" data-id="${x.id}">${ic('invoice', 16)}<span>Create</span></button>
             </div></li>`
-          : html`<li data-key="${x.id}"><button class="row-btn" type="button" data-act="open-invoice" data-id="${x.id}">${ic('invoice', 18)}
-              <span class="grow"><b>${clientName(x.client_id)}</b><span class="muted">Invoice ${docNo(x.no)} · ${fmtDay(x.issued)}</span></span>
-              <span class="row-meta"><span class="pay pay-${payState(x)}">${payLabel(x)}</span><small>${money(invoiceBalance(x))}${x.due ? ` · due ${relDay(x.due)}` : ''}</small></span>
+          : html`<li data-key="${x.id}"><button class="row-btn" type="button" data-act="open-invoice" data-id="${x.id}">
+              <span class="grow"><b>${clientName(x.client_id)}</b><span class="muted">Invoice ${docNo(x.no)}${x.due ? ` · due ${relDay(x.due)}` : ` · ${fmtDay(x.issued)}`}</span></span>
+              <span class="row-meta"><b>${money(invoiceBalance(x))}</b><span class="pay pay-${payState(x)}">${payLabel(x)}</span></span>
             </button></li>`))}
       </ul>${moreButton('inv', invRows.length, 5)}` : empty('No invoices waiting.'),
-      unpaidTotal ? html`<span class="muted">Unpaid ${money(unpaidTotal)}</span>` : '', 'invoice')}
+      unpaidTotal ? html`<span class="muted">Unpaid ${money(unpaidTotal)}</span>` : '')}
+      ${onTheClock()}
     </div>
   </div>`;
 }
@@ -191,6 +232,23 @@ function ageText(ms) {
   if (!ms) return '';
   const days = Math.floor((Date.now() - ms) / 864e5);
   return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+}
+
+// Straight-line distance between two addresses, in miles (a rough "how far is the next stop").
+function milesBetween(a, b) {
+  if (a?.lat == null || b?.lat == null) return null;
+  const r = (d) => (d * Math.PI) / 180;
+  const h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2;
+  return 3958.8 * 2 * Math.asin(Math.sqrt(h));
+}
+
+// When nothing is underway, one big pinned button starts the next job (the working job already sits first, with its own button).
+function nextBar(jobs) {
+  const mine = jobs.filter(isMine);
+  if (mine.some((j) => j.status === 'in_progress')) return '';
+  const next = mine.filter((j) => j.status === 'scheduled').sort((a, b) => String(a.time || '99').localeCompare(String(b.time || '99')))[0];
+  if (!next) return '';
+  return html`<div class="next-bar away" data-for="${next.id}"><button class="btn primary" type="button" data-act="start" data-id="${next.id}">${ic('play', 19)}<span>Start next job · ${clientName(next.client_id)}${next.time ? `, ${fmtTime(next.time)}` : ''}</span></button></div>`;
 }
 
 function crewHome() {
@@ -206,10 +264,18 @@ function crewHome() {
   const ms = mine.reduce((sum, t) => sum + ((t.end || Date.now()) - t.start), 0);
 
   return html`<div class="home-grid field-day">
-    <section class="assignments">
-      <header><h1>My day</h1><span>${fmtDay(today(), { weekday: 'long', month: 'short', day: 'numeric' })}</span></header>
+    <section class="assignments" aria-label="My jobs today">
+      <p class="day-date">${fmtDay(today(), { weekday: 'long', month: 'long', day: 'numeric' })}</p>
+      ${tj.length ? html`<div class="day-progress">
+        <span><b>${tj.filter((j) => j.status === 'done').length}</b> of ${tj.length} done</span>
+        <progress max="${tj.length}" value="${tj.filter((j) => j.status === 'done').length}" aria-label="Jobs done today"></progress>
+      </div>` : ''}
       ${tj.length
-      ? html`<div class="job-list">${tj.map((j) => jobCard(j, { actions: true }))}</div>`
+      ? html`<div class="job-list">${tj.map((j, i) => {
+        const prev = tj[i - 1];
+        const mi = prev && prev.status !== 'done' && j.status !== 'done' ? milesBetween(placeOfJob(prev), placeOfJob(j)) : null;
+        return html`${mi != null ? html`<p class="leg" data-key="leg-${j.id}">${ic('directions', 15)}About ${mi < 10 ? mi.toFixed(1) : Math.round(mi)} mi from the job above</p>` : ''}${jobCard(j, { actions: true })}`;
+      })}</div>${nextBar(tj)}`
       : empty('No jobs for you today.', 'Check the schedule or ask your supervisor.')}
     </section>
     <div class="stack">
@@ -219,7 +285,7 @@ function crewHome() {
           <span class="row-meta"><b>${relDay(j.date)}</b><small>${j.time ? fmtTime(j.time) : ''}</small></span></button></li>`)}
       </ul>` : empty('Nothing else this week.'))}
       ${section('My hours this week', null, html`<p class="big-num">${fmtHours(ms)}<small> h</small></p>
-        <p class="muted">${plural(mine.length, 'shift')} since Monday</p>`, '', 'clock')}
+        <p class="muted">${plural(mine.length, 'shift')} since Monday</p>`)}
     </div>
   </div>`;
 }

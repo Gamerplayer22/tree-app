@@ -12,12 +12,31 @@ const SERVICE_COLORS = ['#94601c', '#c2569b', '#257de0', '#00b894', '#f2a600', '
 const TABS = [['account', 'Your account', 'user'], ['company', 'Company', 'building', true], ['team', 'Team and crews', 'team', true], ['services', 'Services', 'tag', true], ['data', 'Import and backup', 'database', true]];
 const imp = { file: null, plan: null, people: [], copyCompany: true, running: '', done: null, error: '' };
 
+const visibleTabs = () => TABS.filter(([, , , owner]) => !owner || isOwner());
+const currentTab = (p) => visibleTabs().find(([k]) => k === p.id);
+
 export default {
   title: () => 'Settings',
+  // Inside a section the heading names it, with a back arrow to the list (phones and small laptops).
+  heading: (p) => {
+    const tab = visibleTabs().length > 1 && currentTab(p);
+    return tab ? html`<a class="h-back" href="#/settings" aria-label="All settings">${ic('left', 24)}</a>${tab[1]}` : 'Settings';
+  },
+  count: (p) => (currentTab(p)?.[0] === 'services' ? services().length : null),
+  actions: (p) => {
+    const tab = currentTab(p)?.[0];
+    if (tab === 'team') return html`<button class="btn primary add" type="button" data-act="add-user" aria-label="Add employee" title="Add employee">${ic('addPerson', 22)}<span>Add employee</span></button>`;
+    if (tab === 'services') return html`<button class="btn primary add" type="button" data-act="add-service" aria-label="Add a service" title="Add a service">${ic('plus', 22)}<span>Add a service</span><span class="short">Service</span></button>`;
+    return '';
+  },
   render: (p) => {
     const tabs = TABS.filter(([, , , owner]) => !owner || isOwner());
     const tab = tabs.some(([k]) => k === p.id) ? p.id : 'account';
-    return html`<div class="settings">
+    const root = tabs.length > 1 && !tabs.some(([k]) => k === p.id);
+    return html`<div class="settings${root ? ' at-root' : ''}">
+      ${tabs.length > 1 ? html`<ul class="set-list" aria-label="Settings sections">
+        ${tabs.map(([k, l, i]) => html`<li><a class="set-row" href="#/settings/${k}">${ic(i, 20)}<span>${l}</span>${ic('right', 18)}</a></li>`)}
+      </ul>` : ''}
       ${tabs.length > 1 ? html`<select class="set-picker" aria-label="Settings section" data-change="settings-tab">
         ${tabs.map(([k, l]) => html`<option value="${k}"${raw(k === tab ? ' selected' : '')}>${l}</option>`)}
       </select>` : ''}
@@ -220,16 +239,12 @@ function teamTab() {
     </li>`)}</ul>
   </section>` : ''}
   <section class="panel">
-    <header class="panel-head"><h2>Team <span class="count">${everyone.filter((u) => u.active).length}</span></h2>
-      <button class="btn primary" type="button" data-act="add-user">${ic('plus', 18)}<span>Add employee</span></button></header>
-    <table class="table team">
-      <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Sign in</th><th></th></tr></thead>
-      <tbody>${everyone.map((u) => html`<tr data-key="${u.id}">
-        <td><span class="name-chip">${avatar(u.id, 26)} <span class="roster-name"><b>${u.name}</b><small class="muted">${u.username}</small></span>${u.id === me().id ? html` <span class="muted">(you)</span>` : ''}</span></td>
-        <td>${u.username}</td><td>${roleName(u.role)}</td><td>${status(u)}</td>
-        <td class="num"><button class="btn sm" type="button" data-act="edit-user" data-id="${u.id}">Edit</button></td>
-      </tr>`)}</tbody>
-    </table>
+    <header class="panel-head"><h2>People <span class="count">${everyone.filter((u) => u.active).length}</span></h2></header>
+    <ul class="rows team-list">${everyone.map((u) => html`<li data-key="${u.id}"><button class="row-btn" type="button" data-act="edit-user" data-id="${u.id}">
+      <i class="dot" style="--c:${u.color || '#5f6b66'}" title="Schedule color"></i>
+      <span class="grow"><b>${u.name}${u.id === me().id ? ' (you)' : ''}</b><span class="muted">${roleName(u.role)} · ${u.username}</span></span>
+      <span class="row-meta">${status(u)}</span>${ic('right', 17)}
+    </button></li>`)}</ul>
     <dl class="roles">
       <div><dt>Owner</dt><dd>Everything, including company settings, team and import.</dd></div>
       <div><dt>Supervisor</dt><dd>Clients, jobs, schedule, estimates, invoices, stats and hours.</dd></div>
@@ -356,9 +371,7 @@ function crewSheet(id) {
 function servicesTab() {
   const list = services();
   return html`<section class="panel narrow">
-    <header class="panel-head"><h2>Services <span class="count">${list.length}</span></h2>
-      <button class="btn primary" type="button" data-act="add-service">${ic('plus', 18)}<span>Add a service</span></button></header>
-    <p class="muted small">Each job has one service. The map can show only one service, or color houses by service.</p>
+    <p class="muted small sec-note">Each job has one service. The map can show one service at a time, or color houses by service.</p>
     <ul class="rows">${list.map((s, i) => html`<li data-key="${s.id}"><div class="row-split">
       <button class="row-btn" type="button" data-act="edit-service" data-id="${s.id}"><i class="dot big" style="--c:${s.color}"></i><span class="grow"><b>${s.name}</b></span>${ic('edit', 16)}</button>
       <button class="icon-btn" type="button" data-act="move-service" data-id="${s.id}" data-dir="-1" aria-label="Move ${s.name} up"${raw(i === 0 ? ' disabled' : '')}>${ic('up', 18)}</button>

@@ -9,6 +9,15 @@ import { ic, openSheet, closeSheet, busy, toast, confirmBox, empty, avatar } fro
 
 const TABS = [['map', 'Money Map'], ['money', 'Invoices'], ['work', 'Work'], ['hours', 'Hours']];
 const ui = { period: 'month', tab: 'map', person: '' };
+// Short names for the period switch: the actual month and year, so the four fit on a phone.
+function shortPeriod(k) {
+  const now = new Date();
+  const mon = (d) => d.toLocaleString('en-US', { month: 'short' });
+  if (k === 'month') return mon(now);
+  if (k === 'last') return mon(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+  if (k === 'year') return String(now.getFullYear());
+  return '12 months';
+}
 const PERIODS = [['month', 'This month'], ['last', 'Last month'], ['year', 'This year'], ['12m', 'Last 12 months']];
 
 function range() {
@@ -28,18 +37,18 @@ export default {
   enter: (p) => {
     ui.tab = TABS.some(([id]) => id === p.q.tab) ? p.q.tab : 'map';
   },
-  actions: () => ui.tab === 'map' && isOwner() ? html`<button class="btn primary" data-act="expense">${ic('plus', 18)}Add expense</button>` : '',
+  actions: () => ui.tab === 'map' && isOwner() ? html`<button class="btn primary add" type="button" aria-label="Add expense" data-act="expense">${ic('plus', 20)}<span>Add expense</span><span class="short">Expense</span></button>` : '',
   after: renderMoneyMap,
   render: () => {
     if (!isOffice()) return empty('Stats are for the office.');
     const r = range();
     return html`<div class="stats">
       <div class="stats-bar">
-        <div class="seg" role="tablist" aria-label="Stats">
+        <div class="seg seg-row stats-tabs" role="tablist" aria-label="Stats">
           ${TABS.map(([k, l]) => html`<button type="button" role="tab" data-act="tab" data-v="${k}" aria-selected="${ui.tab === k}" aria-pressed="${ui.tab === k}">${l}</button>`)}
         </div>
-        ${ui.tab === 'map' ? '' : html`<div class="chips" role="group" aria-label="Period">
-          ${PERIODS.map(([k, l]) => html`<button type="button" class="chip" data-act="period" data-v="${k}" aria-pressed="${ui.period === k}">${l}</button>`)}
+        ${ui.tab === 'map' ? '' : html`<div class="seg seg-row period-seg" role="group" aria-label="Period">
+          ${PERIODS.map(([k, l]) => html`<button type="button" data-act="period" data-v="${k}" aria-pressed="${ui.period === k}" aria-label="${l}">${shortPeriod(k)}</button>`)}
         </div>
         <span class="muted small">${fmtDay(r[0], { month: 'short', day: 'numeric', year: 'numeric' })} – ${fmtDay(addDays(r[1], -1), { month: 'short', day: 'numeric', year: 'numeric' })}</span>`}
       </div>
@@ -192,7 +201,7 @@ function hoursTab(r) {
     <div class="stat-grid">
       <section class="panel"><header class="panel-head"><h2>By person</h2><span class="muted small">Pick someone to see their shifts</span></header>
         ${rows.length ? html`<table class="table"><thead><tr><th>Name</th><th class="num">Days</th><th class="num">Hours</th></tr></thead><tbody>
-          ${rows.map(([id, p]) => html`<tr class="${ui.person === id ? 'is-sel' : ''}"><td><button type="button" class="link name-chip" data-act="person" data-id="${id}" aria-pressed="${ui.person === id}">${avatar(id, 22)} ${userName(id)}</button>${p.open ? html` <span class="muted small">· on the clock</span>` : ''}</td>
+          ${rows.map(([id, p]) => html`<tr class="${ui.person === id ? 'is-sel' : ''}"><td><button type="button" class="link name-chip" data-act="person" data-id="${id}" aria-pressed="${ui.person === id}"><i class="dot" style="--c:${db.users.get(id)?.color || '#5f6b66'}"></i> ${userName(id)}</button>${p.open ? html` <span class="muted small">· on the clock</span>` : ''}</td>
             <td class="num">${p.days.size}</td><td class="num"><b>${fmtHours(p.ms)}</b></td></tr>`)}
         </tbody></table>` : html`<p class="muted">No hours in this period.</p>`}
       </section>

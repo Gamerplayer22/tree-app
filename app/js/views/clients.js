@@ -18,14 +18,9 @@ const PAGE = 60;
 
 export default {
   title: (p) => (p.id && db.clients.get(p.id) ? db.clients.get(p.id).name : 'Clients'),
-  mobileHeading: p => p.id ? '' : html`<h1>Clients</h1><span class="directory-count" data-keep aria-live="polite"></span>
-    ${isOffice() ? html`<button type="button" aria-label="New client" title="New client" data-act="new-client">${ic('addPerson', 25)}</button>` : ''}`,
-  after: el => {
-    const count = document.querySelector('.directory-count');
-    const total = el.querySelector('[data-found]')?.dataset.found;
-    if (count && total && count.textContent !== total) count.textContent = total;
-  },
-  actions: () => (isOffice() ? html`<button class="btn primary" type="button" data-act="new-client">${ic('plus', 18)}<span>New client</span></button>` : ''),
+  heading: () => 'Clients',
+  count: () => ui.found,
+  actions: () => (isOffice() ? html`<button class="btn primary add" type="button" data-act="new-client" aria-label="New client" title="New client">${ic('addPerson', 22)}<span>New client</span></button>` : ''),
   enter: () => {
     ui.limit = PAGE;
   },
@@ -113,6 +108,7 @@ function monogram(c) {
 
 function list(selected) {
   const found = matches();
+  ui.found = found.length;
   const active = [ui.service, ui.stage, ui.inactive].filter(Boolean).length;
   const counts = { request: 0, process: 0, good: 0 };
   for (const c of clients()) if (ui.inactive || c.status !== 'inactive') counts[clientStage(c.id)]++;
@@ -133,7 +129,7 @@ function list(selected) {
         </select>
         <label class="check"><input type="checkbox" data-change="inactive"${raw(ui.inactive ? ' checked' : '')}> Include inactive</label>
       </div>
-      <p class="muted small" data-found="${found.length}" aria-live="polite">${plural(found.length, 'client')}</p>
+      <p class="muted small found" aria-live="polite">${plural(found.length, 'client')}</p>
     </div>
     ${found.length ? html`<div class="directory-head" aria-hidden="true"><span>Client</span><span>Phone</span><span>Services</span><span>Status</span></div><ul class="client-list">
       ${found.slice(0, ui.limit).map((c) => {
@@ -172,7 +168,6 @@ function clientRecord(c) {
   return html`<article class="record" data-key="rec-${c.id}">
     <a class="back" href="#/clients">${ic('left', 18)}<span>All clients</span></a>
     <header class="rec-head">
-      <span class="client-monogram">${monogram(c)}</span>
       <div>
         <h2>${c.name}</h2>
         <p>${stageDot(clientStage(c.id))}${c.status === 'inactive' ? html` <span class="muted">· Inactive</span>` : ''}${owed ? html` <span class="muted">· Owes ${money(owed)}</span>` : ''}</p>
@@ -222,7 +217,7 @@ function clientRecord(c) {
     </section>
     ${office && invs.length ? html`<section class="block">
       <h3>Invoices <span class="count">${invs.length}</span></h3>
-      <ul class="rows">${invs.map((i) => html`<li data-key="${i.id}"><button class="row-btn" type="button" data-act="open-invoice" data-id="${i.id}">${ic('invoice', 18)}
+      <ul class="rows">${invs.map((i) => html`<li data-key="${i.id}"><button class="row-btn" type="button" data-act="open-invoice" data-id="${i.id}">
         <span class="grow"><b>${docNo(i.no)}</b><span class="muted">${fmtDay(i.issued)}</span></span>
         <span class="row-meta"><span class="pay pay-${payState(i)}">${payLabel(i)}</span><small>${money(invoiceBalance(i) || i.total)}</small></span></button></li>`)}</ul>
     </section>` : ''}
