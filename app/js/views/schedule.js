@@ -138,7 +138,7 @@ function card(job, compact = false) {
     <span class="sj-top"><span class="sj-time">${job.time ? fmtTime(job.time) : ''}</span>${job.status === 'done' ? html`<span class="sj-done">${ic('check', 14)}Done</span>` : job.status === 'in_progress' ? html`<span class="sj-work">Working</span>` : ['request', 'estimate'].includes(job.status) ? html`<span class="sj-req">${jobLabel(job)}</span>` : ''}</span>
     <b class="sj-name">${clientName(job.client_id)}</b>
     ${compact ? '' : html`<span class="sj-what">${job.title || svc?.name || 'Job'}</span>`}
-    ${compact || !place?.city ? '' : html`<span class="sj-where">${place.address || place.city}</span>`}
+    ${compact || !(place?.address || place?.city) ? '' : html`<span class="sj-where">${place.address || place.city}</span>`}
     ${(job.people || []).length ? html`<span class="sj-people">${people(job.people, 4)}</span>` : html`<span class="sj-nobody">Nobody yet</span>`}
   </button>`;
 }

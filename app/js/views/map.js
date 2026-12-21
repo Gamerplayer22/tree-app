@@ -15,6 +15,7 @@ const ui = {
   colorBy: 'stage',
   stages: new Set(['request', 'process', 'good']),
   svc: new Set(),
+  filters: false,
   list: false,
   sel: null,
   view: null,
@@ -76,12 +77,12 @@ export default {
     const vis = shown(pts);
     const missing = [...db.places.values()].filter((pl) => pl.lat == null && db.clients.get(pl.client_id)?.status !== 'inactive').length;
     return html`<div class="mapview ${ui.list ? 'list-open' : ''}">
-      <div class="map-bar">
+      <div class="map-bar${ui.filters ? ' expanded' : ''}">
         <div class="chips scroll map-stages" role="group" aria-label="Show">
           ${['request', 'process', 'good'].map((k) => html`<button type="button" class="chip" data-act="stage" data-v="${k}" aria-pressed="${ui.stages.has(k)}" title="${STAGE[k].hint}">
             <i class="dot" style="--c:${STAGE_COLOR[k]}"></i>${STAGE[k].label} <span class="muted">${counts[k]}</span></button>`)}
         </div>
-        <div class="chips scroll map-svcs" role="group" aria-label="Services">
+        <div id="map-services" class="chips scroll map-svcs" role="group" aria-label="Services">
           <button type="button" class="chip" data-act="svc" data-v="" aria-pressed="${!ui.svc.size}">All services</button>
           ${services().map((s) => html`<button type="button" class="chip" data-act="svc" data-v="${s.id}" aria-pressed="${ui.svc.has(s.id)}"><i class="dot" style="--c:${s.color}"></i>${s.name}</button>`)}
         </div>
@@ -90,6 +91,7 @@ export default {
             <button type="button" data-act="color" data-v="stage" aria-pressed="${ui.colorBy === 'stage'}">By status</button>
             <button type="button" data-act="color" data-v="service" aria-pressed="${ui.colorBy === 'service'}">By service</button>
           </div>
+          <button type="button" class="btn sm map-filter${ui.svc.size ? ' has-filter' : ''}" data-act="map-filter" aria-controls="map-services" aria-expanded="${ui.filters}">${ic('filter', 16)}<span>Services${ui.svc.size ? ' (' + ui.svc.size + ')' : ''}</span></button>
           <button type="button" class="btn sm list-toggle" data-act="toggle-list" aria-expanded="${ui.list}">${ic(ui.list ? 'map' : 'list', 16)}<span>${ui.list ? 'Map' : 'List'}</span></button>
         </div>
       </div>
@@ -149,6 +151,11 @@ export default {
       else ui.stages.add(k);
       changed();
     },
+    'map-filter': () => {
+      ui.filters = !ui.filters;
+      if (ui.filters) ui.list = false;
+      changed();
+    },
     svc: (el) => {
       const id = el.dataset.v;
       if (!id) ui.svc.clear();
@@ -158,6 +165,8 @@ export default {
     },
     color: (el) => {
       ui.colorBy = el.dataset.v;
+      ui.filters = ui.colorBy === 'service';
+      if (ui.filters) ui.list = false;
       changed();
     },
     layer: (el) => {
@@ -167,6 +176,7 @@ export default {
     },
     'toggle-list': () => {
       ui.list = !ui.list;
+      if (ui.list) ui.filters = false;
       changed();
     },
     zoom: (el) => map?.zoomBy(Number(el.dataset.v)),

@@ -13,7 +13,7 @@ import { geocode } from '../geo.js';
 import { photoGrid } from '../photos.js';
 import { payState, payLabel } from './job.js';
 
-const ui = { q: '', stage: '', service: '', inactive: false, limit: 60, past: false };
+const ui = { filters: false, q: '', stage: '', service: '', inactive: false, limit: 60, past: false };
 const PAGE = 60;
 
 export default {
@@ -32,6 +32,7 @@ export default {
   on: {
     'new-client': () => openSheet(clientSheet(null)),
     'edit-client': (el) => openSheet(clientSheet(el.dataset.id)),
+    'toggle-filters': () => { ui.filters = !ui.filters; changed(); },
     'stage-filter': (el) => {
       ui.stage = ui.stage === el.dataset.v ? '' : el.dataset.v;
       ui.limit = PAGE;
@@ -105,21 +106,25 @@ function monogram(c) {
 
 function list(selected) {
   const found = matches();
+  const active = [ui.service, ui.stage, ui.inactive].filter(Boolean).length;
   const counts = { request: 0, process: 0, good: 0 };
   for (const c of clients()) if (ui.inactive || c.status !== 'inactive') counts[clientStage(c.id)]++;
   return html`<div class="list-tools">
-      <label class="search">${ic('search', 18)}<span class="sr">Search clients</span>
-        <input type="search" placeholder="Search name, address, phone" value="${ui.q}" data-in="q" autocomplete="off"></label>
-      <div class="chips" role="group" aria-label="Show">
+      <label class="search">${ic('search', 18)}
+        <input type="search" placeholder="Search clients" aria-label="Search clients by name, address or phone" value="${ui.q}" data-in="q" autocomplete="off"></label>
+      <button class="btn filter-toggle${active ? ' has-filter' : ''}" type="button" aria-expanded="${ui.filters}" aria-controls="stage-filters service-filters" data-act="toggle-filters">
+        ${ic('filter', 16)}Filters${active ? ' (' + active + ')' : ''}
+      </button>
+      <div id="stage-filters" class="chips" role="group" aria-label="Show">
         ${['request', 'process', 'good'].map((k) => html`<button type="button" class="chip" data-act="stage-filter" data-v="${k}" aria-pressed="${ui.stage === k}">
           <i class="dot stage-${k}" aria-hidden="true"></i>${STAGE[k].label} <span class="muted">${counts[k]}</span></button>`)}
       </div>
-      <div class="tool-row">
+      <div id="service-filters" class="tool-row">
         <select aria-label="Service" data-change="service">
           <option value="">All services</option>
           ${services().map((s) => html`<option value="${s.id}"${raw(ui.service === s.id ? ' selected' : '')}>${s.name}</option>`)}
         </select>
-        <label class="check"><input type="checkbox" data-change="inactive"${raw(ui.inactive ? ' checked' : '')}> Inactive too</label>
+        <label class="check"><input type="checkbox" data-change="inactive"${raw(ui.inactive ? ' checked' : '')}> Include inactive</label>
       </div>
       <p class="muted small" aria-live="polite">${plural(found.length, 'client')}</p>
     </div>
@@ -172,7 +177,7 @@ function clientRecord(c) {
 
     <section class="facts">
       ${c.phone || c.email ? html`<div class="fact"><span class="fact-k">Contact</span><div class="fact-v">
-        ${c.phone ? html`<div>${tel ? html`<a href="${tel}">${c.phone}</a>` : c.phone}${tel ? html` · <a href="${tel.replace('tel:', 'sms:')}">Text</a>` : ''}</div>` : ''}
+        ${c.phone ? html`<div>${tel ? html`<a href="${tel}">${c.phone}</a>` : c.phone}${tel ? html`<a class="text-client" href="${tel.replace('tel:', 'sms:')}">Text</a>` : ''}</div>` : ''}
         ${c.email ? html`<div><a href="mailto:${c.email}">${c.email}</a></div>` : ''}
       </div></div>` : ''}
       <div class="fact"><span class="fact-k">${places.length > 1 ? 'Addresses' : 'Address'}</span><div class="fact-v">
