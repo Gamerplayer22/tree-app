@@ -9,7 +9,7 @@
     "db:local": "wrangler d1 migrations apply DB --local",
     "db:remote": "wrangler d1 migrations apply DB --remote",
     "deploy": "node scripts/build.mjs && wrangler deploy",
-    "test": "node --test tests/money-map.test.mjs && node tests/api.test.mjs"
+    "test": "node --test tests/money-map.test.mjs tests/workflow.test.mjs && node tests/api.test.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.27.3",

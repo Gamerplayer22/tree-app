@@ -1,10 +1,10 @@
 // Starts the app: sign-in, the frame around every screen, switching screens,
 // and the clicks/typing that every screen shares.
-import { html, raw, fmtHours, fmtClock } from './util.js';
+import { html, raw, fmtHours, fmtClock, today } from './util.js';
 import { icon } from './icons.js';
 import { api, whenSignedOut } from './api.js';
 import {
-  db, state, sync, onChange, isOffice, openTime, clock,
+  db, state, sync, onChange, changed, isOffice, openTime, clock,
 } from './store.js';
 import { morph, openSheet, closeSheet, currentSheet, inSheet, toast, fail, busy, avatar, roleName, go } from './ui.js';
 import { showLogin } from './views/login.js';
@@ -66,9 +66,18 @@ async function enter(me) {
       currentSheet()?.update();
     });
     window.addEventListener('hashchange', route);
-    setInterval(() => document.visibilityState === 'visible' && sync(), 30000);
-    setInterval(() => document.visibilityState === 'visible' && paintTop(), 30000);
-    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && sync());
+    let day = today();
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = today();
+      if (day !== now) {
+        day = now;
+        changed();
+      } else paintTop();
+      sync();
+    };
+    setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', refresh);
     window.addEventListener('online', () => sync());
     window.addEventListener('offline', () => {
       state.offline = true;
@@ -169,7 +178,10 @@ function parseHash() {
   return { name: name || 'home', id: id ? decodeURIComponent(id) : '', q: Object.fromEntries(new URLSearchParams(query || '')) };
 }
 
+// A slower screen import must not win after another navigation.
+let navigation = 0;
 async function route() {
+  const request = ++navigation;
   const p = parseHash();
   let load = VIEWS[p.name];
   if (!load || (p.name === 'stats' && !isOffice())) {
@@ -179,8 +191,10 @@ async function route() {
   let view;
   try {
     view = await load();
+    if (request !== navigation) return;
     sessionStorage.removeItem('reloaded');
   } catch {
+    if (request !== navigation) return;
     // After an update the old screen files are gone: reload once to get the new ones.
     if (navigator.onLine && !sessionStorage.getItem('reloaded')) {
       sessionStorage.setItem('reloaded', '1');
@@ -200,6 +214,8 @@ async function route() {
     document.getElementById('view').innerHTML = '';
     window.scrollTo(0, 0);
     view.enter?.(p);
+  } else if (view.route) {
+    view.route(p);
   }
   paint();
   if (!same) document.getElementById('view')?.focus({ preventScroll: true });
@@ -211,7 +227,7 @@ const GLOBAL = {
   'close-sheet': () => closeSheet(),
   job: (el) => openJob(el.dataset.id),
   'job-note': (el) => openJob(el.dataset.id, true),
-  'new-job': (el) => newJob({ client_id: el.dataset.client || '', date: el.dataset.date || '', service_id: el.dataset.service || '' }),
+  'new-job': (el) => newJob({ client_id: el.dataset.client || '', place_id: el.dataset.place || '', date: el.dataset.date || '', service_id: el.dataset.service || '' }),
   go: (el) => go(el.dataset.href),
   'new-lead': async () => (await import('./views/lead.js')).newLead(),
   clock: (el) => clockAction(el),

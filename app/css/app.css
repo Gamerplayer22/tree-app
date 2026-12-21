@@ -9,15 +9,15 @@
 }
 
 :root {
-  --bg: #faf8f5;
+  --bg: #f4f7f6;
   --surface: #fff;
-  --surface-2: #faf8f5;
-  --ink: #1b1d1b;
-  --ink-2: #5f625d;
-  --line: #e7e3dc;
-  --line-2: #d3cdc3;
-  --fill: #f3f0ea;
-  --fill-2: #ebe6dd;
+  --surface-2: #f4f7f6;
+  --ink: #152520;
+  --ink-2: #51635c;
+  --line: #e1e9e5;
+  --line-2: #c8d6d0;
+  --fill: #eff4f2;
+  --fill-2: #e4ede9;
   --brand: #126449;
   --brand-ink: #174f39;
   --brand-soft: #e5f3ec;
@@ -919,6 +919,8 @@ dialog.confirm form { display: grid; gap: 14px; }
 
 /* ---- toasts ---- */
 #toasts { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 100; display: grid; gap: 8px; width: min(440px, calc(100vw - 24px)); pointer-events: none; }
+.sheet-notices { position: absolute; z-index: 4; top: 66px; left: 50%; transform: translateX(-50%); width: min(440px, calc(100% - 24px)); display: grid; gap: 6px; pointer-events: none; }
+.sheet-notices .toast { pointer-events: none; }
 .toast { background: var(--ink); color: #fff; padding: 11px 14px; border-radius: 10px; box-shadow: var(--shadow); font-weight: 500; animation: toast-in .2s ease-out; pointer-events: auto; }
 .toast.bad { background: #8f1d16; }
 .toast.out { opacity: 0; transform: translateY(6px); transition: .25s; }
@@ -1213,7 +1215,7 @@ dialog.confirm form { display: grid; gap: 14px; }
   .row-btn .muted { font-size: .9rem; }
   .row-btn:hover { background: transparent; }
   .row-btn:active { background: var(--surface-2); }
-  .home-grid .row-split, .row-split { padding-right: 0; }
+
   .home-grid .more, .more { margin: 10px 0 0; min-height: 44px; }
   .table th, .table td { padding-inline: 4px; }
 
@@ -1371,7 +1373,7 @@ body, .main { background: #fff; }
 .list-tools .filter-toggle[aria-expanded=false] ~ :is(.chips, .tool-row), .list-tools .found { display: none; }
 .client-list, .dir:not(.has-record) .client-list { border: 0; border-radius: 0; background: transparent; }
 .dir:not(.has-record) .directory-head { background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding-inline: 4px; font-size: .8rem; }
-.dir:not(.has-record) .client-row { padding-inline: 4px; }
+.dir:not(.has-record) .client-row { padding-left: 16px; padding-right: 8px; }
 .client-list li { border-bottom: 1px solid var(--line); }
 .client-list li + li { border-top: 0; }
 .client-row:hover, .row-btn:hover, .job-open:hover { background: var(--surface-2); }
@@ -1384,7 +1386,7 @@ body, .main { background: #fff; }
 .rows > li { border-bottom: 1px solid var(--line); }
 .rows > li + li { border-top: 0; }
 .home-grid .row-btn, .row-btn { padding-inline: 4px; }
-.home-grid .row-split, .row-split { padding-right: 0; }
+
 .panel > .muted, .home-grid .panel > .muted, .home-grid .big-num, .panel.narrow { padding-inline: 0; }
 .home-grid .more, .more { margin-inline: 0; }
 .set-nav a[aria-current="page"] { background: var(--fill); box-shadow: none; }
@@ -1407,7 +1409,7 @@ body, .main { background: #fff; }
 /* ==== Clients pattern carried to Schedule, Map, Stats and Settings ==== */
 .job-form fieldset { background: none; border-radius: 0; padding: 16px 0 0; border-top: 1px solid var(--line); }
 .job-form legend { float: left; width: 100%; margin-bottom: 10px; }
-.job-plan { background: var(--fill); border-radius: 16px; }
+@media (min-width: 900px) { .job-plan { background: var(--fill); border-radius: 12px; } }
 /* one full-width switch (Home filter, Week/Month, Stats period, map colors) */
 .seg.seg-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; max-width: 560px; padding: 4px; gap: 2px; border-radius: 999px; background: var(--fill); }
 .seg.seg-row button { min-height: 40px; padding: 0 6px; border-radius: 999px; font-size: .875rem; font-weight: 550; color: #46554f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1556,9 +1558,9 @@ html body :is(.agenda .job-work, .wday .sj-what) { font-size: .9375rem; }
 html body :is(.state, .pay, .stage, .dir-status, .dir-list .dir-status, .sj-top > :not(.sj-time), .agenda .job-open .state, .home-grid .state) { font-size: var(--t-meta); font-weight: 550; }
 html body :is(.row-btn, .home-grid .row-btn, .client-row, .dir-list .client-row, .agenda .job-open, .wday .sj, .request-row) { padding-top: var(--row-y); padding-bottom: var(--row-y); }
 html body .record .block .row-btn { padding-top: 12px; padding-bottom: 12px; }
-/* secondary buttons everywhere: same pill */
+/* Shared secondary controls, with local sizing for field actions. */
 html body :is(.btn:not(.primary):not(.ghost):not(.danger-fill):not(.add):not(.filter-toggle), .field-tools .link, .day-step .btn.sm, .sched-bar .day-step .btn.sm, .rec-actions .btn:not(.primary), .job-cols .link-row .btn:not(.primary), .record .link-row .btn:not(.primary), .job-acts .btn:not(.primary)) {
-  background: var(--fill); border-color: transparent; border-radius: 999px;
+  background: var(--secondary-fill, var(--fill)); border-color: transparent; border-radius: var(--secondary-radius, 999px);
 }
 html body :is(.day-step .btn.sm)[aria-pressed="true"] { color: var(--ink-2); }
 html body .btn.danger { color: var(--req-ink); }
@@ -1646,10 +1648,8 @@ html body .auth-card { width: min(440px, 100%); flex: 1; gap: 18px; align-conten
   html body .pool h3, html body .pool > p { padding: 0 2px; }
 }
 
-/* ==== GROUPED CARDS — every section is its own white card on a warm page (phone and laptop) ====
-   Page #f3f1ec · card white, 1px #e6e1d8, 18px corners · card header: colored icon, title, count, action.
-   Records stay rows inside a card. Controls on the page are white; controls inside a card are gray. */
-:root { --page: #f3f1ec; --card-line: #e6e1d8; --card-r: 18px; --card-shadow: 0 1px 2px rgba(45, 35, 15, .05); --t-sec: 1.0625rem; }
+/* Group related records into a single surface. */
+:root { --page: var(--bg); --card-line: #dce5e1; --card-r: 14px; --card-shadow: 0 1px 2px #17382e08; --t-sec: 1.0625rem; }
 html body, html body .main { background: var(--page); }
 .sec-ic { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; flex: none; }
 .sec-ic svg { width: 18px; height: 18px; }
@@ -1657,7 +1657,7 @@ html body, html body .main { background: var(--page); }
 .tone-violet { background: #eee8fa; color: #6a45a4; }
 .tone-amber { background: #fcefd6; color: #925708; }
 .tone-blue { background: #e5edfa; color: #2b5ca4; }
-.tone-gray { background: #edeae4; color: #5f625d; }
+.tone-gray { background: #e4ede9; color: #51635c; }
 .tone-red { background: #fbe6e4; color: #b3261e; }
 /* map: Status | Service switch at the start of the chip row */
 .map-mode { display: inline-flex; flex: none; padding: 3px; gap: 2px; border-radius: 999px; background: #fff; box-shadow: 0 1px 3px rgba(16, 24, 20, .2); }
@@ -1684,7 +1684,7 @@ html body .panel-head h2 .count, html body .block h3 .count { font-weight: 500; 
 html body :is(.agenda, .panel, .client-list, .record .block, .day-panel, .pool) .rows > li { border-bottom: 1px solid var(--line); border-top: 0; }
 html body :is(.agenda, .panel, .client-list, .record .block, .day-panel, .pool) .rows > li:last-child { border-bottom: 0; }
 html body :is(.panel, .record .block, .day-panel) :is(.row-btn, .request-row) { padding-left: 16px; padding-right: 16px; }
-html body .row-split { padding-right: 12px; }
+html body .home-grid .row-split { padding-right: 12px; }
 html body .client-list li { border-bottom: 1px solid var(--line); }
 html body .client-list li:last-child { border-bottom: 0; }
 html body :is(.client-row, .dir-list .client-row) { padding-left: 16px; padding-right: 12px; }
@@ -1700,7 +1700,7 @@ html body .agenda .job-card + .job-card { border-top: 1px solid var(--line); }
 html body .agenda .job-open { padding-left: 16px; padding-right: 16px; }
 html body .agenda .empty { padding: 28px 16px; }
 html body .agenda > .panel-head .day-filters { margin: 0; flex: 1 1 100%; max-width: none; }
-html body .agenda-labels { background: #faf8f5; padding-left: 16px; padding-right: 16px; }
+html body .agenda-labels { background: #f4f7f6; padding-left: 16px; padding-right: 16px; }
 html body .day-main, html body .home-grid .stack { gap: 14px; }
 html body .day-stats { border: 1px solid var(--card-line); }
 
@@ -1726,7 +1726,7 @@ html body .list-tools { background: var(--page); }
 html body .list-tools .search :is(input[type=search], select) { background-color: #fff; border: 1px solid var(--card-line); border-right: 0; }
 html body .list-tools .search:last-child select { border-right: 1px solid var(--card-line); }
 html body .list-tools .filter-toggle { background: #fff; border: 1px solid var(--card-line); border-left: 0; }
-html body .list-tools .filter-toggle:hover { background: #faf8f5; }
+html body .list-tools .filter-toggle:hover { background: #f4f7f6; }
 html body .list-tools .chip, html body .dir .chip { background: #fff; border: 1px solid var(--card-line); }
 html body .list-tools .chip[aria-pressed="true"], html body .dir .chip[aria-pressed="true"] { background: var(--brand-soft); border-color: #b9dcc9; }
 html body .list-tools .tool-row select { background-color: #fff; border: 1px solid var(--card-line); }
@@ -1775,7 +1775,7 @@ html body .roles { padding: 14px 16px; margin: 0; }
 
 @media (min-width: 900px) {
   html body .agenda > .panel-head .day-filters { flex: 0 1 420px; }
-  html body .dir:not(.has-record) .directory-head { background: #faf8f5; border: 1px solid var(--card-line); border-bottom: 1px solid var(--line); border-radius: var(--card-r) var(--card-r) 0 0; padding-left: 16px; padding-right: 16px; }
+  html body .dir:not(.has-record) .directory-head { background: #f4f7f6; border: 1px solid var(--card-line); border-bottom: 1px solid var(--line); border-radius: var(--card-r) var(--card-r) 0 0; padding-left: 16px; padding-right: 16px; }
   html body .dir:not(.has-record) .client-list { border-top: 0; border-radius: 0 0 var(--card-r) var(--card-r); }
   html body .dir:not(.has-record) .client-row { padding-left: 16px; padding-right: 16px; }
   html body .week { border: 0; background: none; box-shadow: none; overflow: visible; gap: 10px; }
@@ -1801,7 +1801,7 @@ html body .roles { padding: 14px 16px; margin: 0; }
 
 /* ==== Clock in: a calm pill in the banner; it turns lime only while you're on the clock ==== */
 html body .account .clock, html body .clock {
-  min-width: 0; min-height: 38px; height: 38px; padding: 0 14px 0 11px; gap: 7px;
+  min-width: 0; min-height: 44px; height: 44px; padding: 0 14px 0 11px; gap: 7px;
   font-size: .9rem; font-weight: 650; letter-spacing: -.01em; border-radius: 999px;
   color: #fff; background: rgba(255, 255, 255, .12); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .24);
 }
@@ -1821,7 +1821,7 @@ html body .account .clock.on .pulse { width: 7px; height: 7px; }
   html body .map-search { box-shadow: none; background: var(--fill); height: 48px; }
   html body .map-search:focus-within { box-shadow: 0 0 0 2px var(--brand); background: #fff; }
   html body .map-chips .chip, html body .map-mode { box-shadow: none; border: 1px solid var(--card-line); }
-  html body .map-chips .chip[aria-pressed=false] { background: #faf8f5; }
+  html body .map-chips .chip[aria-pressed=false] { background: #f4f7f6; }
 }
 
 /* Clock in: soft light green */
@@ -1849,8 +1849,8 @@ html body .account .clock.on { color: #0e3b2c; background: #9edbb8; }
 .roles-scroll { overflow-x: auto; }
 html body .roles-table { font-size: .875rem; min-width: 520px; }
 html body .roles-table :is(th, td) { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-html body .roles-table thead th { text-align: center; font-size: .78rem; color: var(--ink-2); background: #faf8f5; }
-html body .roles-table thead th:first-child { background: #faf8f5; }
+html body .roles-table thead th { text-align: center; font-size: .78rem; color: var(--ink-2); background: #f4f7f6; }
+html body .roles-table thead th:first-child { background: #f4f7f6; }
 html body .roles-table tbody th { font-weight: 550; text-align: left; color: var(--ink); width: 46%; padding-left: 16px; }
 html body .roles-table td { text-align: center; }
 .roles-table .yes { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--brand-soft); color: var(--brand); }
@@ -1906,4 +1906,86 @@ html body .panel > .steps-list { padding: 12px 16px 4px 36px; margin: 0 0 8px; }
   .mm-map #mm-custom input { min-width: 0; width: 100%; }
   .mm-summary select { max-width: 100%; }
   .mm-map .mm-age { grid-template-columns: 79px minmax(0,1fr) auto; font-size: .86rem; }
+}
+
+/* Dispatch and field controls */
+.work-queues, .billing-link { display: none; }
+.waiting-jobs { min-height: 44px; padding-inline: 10px; display: inline-flex; align-items: center; gap: 6px; border-radius: 11px; background: #fff; border: 1px solid var(--card-line); color: var(--ink); font-size: .9rem; font-weight: 600; }
+.waiting-jobs b { color: var(--brand-ink); }
+.waiting-jobs[aria-expanded=true], .waiting-jobs:hover { background: var(--brand-soft); border-color: var(--brand); }
+.day-stats > div { position: relative; }
+.day-stats button, .work-queues button { border: 0; background: none; color: inherit; padding: 0; font: inherit; }
+.day-stats button::after { content: ''; position: absolute; inset: 0; }
+.day-stats > div:hover, .day-stats > div:focus-within { background: var(--brand-soft); }
+.clear-queue { margin: 8px 16px; }
+html body :is(.seg.seg-row, .agenda .day-filters) { border-radius: 11px; }
+html body :is(.seg.seg-row, .agenda .day-filters) button { border-radius: 8px; }
+html body .day-date { color: var(--ink); font-weight: 600; font-size: 1.05rem; }
+.next-bar.away { visibility: hidden; }
+@media (min-width: 900px) {
+  .week .sj :is(.sj-name, .sj-what) { white-space: normal; overflow-wrap: anywhere; }
+  .week .sj .sj-top { flex-wrap: wrap; }
+  html body .agenda .job-open, html body .agenda .agenda-labels { padding-inline: 18px; }
+}
+@media (min-width: 1150px) {
+  .sched-bar .day-bar { flex: 1 1 360px; justify-content: flex-start; gap: 22px; }
+  .sched-bar .sched-tools { flex: 0 1 370px; }
+}
+@media (max-width: 1199px) {
+  .sched .pool { grid-row: 1; max-height: 40dvh; overflow-y: auto; }
+}
+@media (max-width: 899px) {
+  .work-queues { display: grid; grid-template-columns: .85fr .9fr 1.2fr 1.1fr; border-bottom: 1px solid var(--line-2); }
+  .work-queues button { min-height: 46px; font-size: .89rem; font-weight: 600; color: var(--ink-2); border-bottom: 3px solid transparent; margin-bottom: -1px; }
+  .work-queues button[aria-pressed=true] { color: var(--brand); border-bottom-color: currentColor; }
+  .work-queues span { font-size: .8rem; font-variant-numeric: tabular-nums; }
+  html body .office-day:not([data-show=jobs]) :is(.day-bar,.agenda),
+  html body .office-day .stack > [data-section],
+  html body .office-day[data-show=jobs] .stack:not(:has([data-section=timer])),
+  html body .office-day .agenda > .panel-head h2 { display: none; }
+  html body .office-day[data-show=jobs] .stack > [data-section=timer],
+  html body .office-day[data-show=addPerson] .stack > [data-section=addPerson],
+  html body .office-day[data-show=estimate] .stack > [data-section=estimate],
+  html body .office-day[data-show=invoice] .stack > [data-section=invoice] { display: block; }
+  html body .office-day, html body .office-day .day-main { gap: 10px; }
+  html body .office-day .agenda > .panel-head { padding: 9px; }
+  html body .day-bar { margin-top: 0; gap: 4px; }
+  html body .day-bar .day-step > * { min-width: 42px; min-height: 44px; }
+  html body .job-plan { background: none; padding: 0; gap: 12px; }
+  html body .job-plan .job-when { gap: 5px; }
+  html body :is(.job-plan,.job-cols,.job-acts,.sheet-foot) .btn { min-height: 46px; border-radius: 12px; }
+  .sched-bar .seg-row { flex: 1 1 48%; }
+  .sched-bar .sched-tools { flex: 1 1 46%; min-width: 0; }
+  .sched-tools .search { min-width: 0; }
+  .sched-tools select { text-overflow: ellipsis; }
+  .main:has(.office-day:not([data-show=jobs])) .home-add { display: none; }
+  .h-acts .billing-link { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+  .waiting-jobs svg { display: none; }
+  .pop-in .btn.sm { min-height: 42px; }
+  .pop-in .pop-jobs button { min-height: 32px; }
+  .mapview .map-pop { inset: auto 12px 76px; width: auto; transform: none !important; }
+  .mapview .map-pop .pop-in { left: 50%; bottom: 0; top: auto; margin: 0 !important; width: min(460px,100%); max-height: max(150px,calc(100dvh - var(--top-h) - var(--dock) - 212px)); overflow-y: auto; }
+  .map-pop .pop-in::after { display: none; }
+  .mapview:has(.map-pop:not([hidden]):not(.offscreen)) .layer-btn { visibility: hidden; }
+  .field-day .job-acts, .job-plan, .job-cols, .sheet-foot { --secondary-radius: 12px; }
+  .field-day .field-tools { --secondary-fill: transparent; --secondary-radius: 9px; }
+  html body .field-day .job-acts:has(> :nth-child(3)) { grid-template-columns: .7fr 1.16fr 1.2fr; }
+  html body .field-day .job-acts .btn { padding-inline: 2px; gap: 4px; min-height: 52px; font-size: .94rem; border-radius: 11px; }
+  html body .field-day .field-tools:has(> :nth-child(3)) { grid-template-columns: 1.35fr 1fr 1fr; }
+  html body .field-day .field-tools .link { background: none; color: var(--brand-ink); border-radius: 9px; }
+  html body .field-day .field-tools { border-top: 1px solid var(--line); padding: 4px 12px; }
+  .field-day .field-tools .link:active { background: var(--fill); }
+  html body .field-day .job-acts .btn svg { display: block; width: 17px; }
+  .map-pop .pop-x { width: 44px; height: 44px; }
+  html body .agenda .day-filters button, html body .seg.seg-row button { min-height: 44px; }
+  html body .pool .sj:not(:has(.sj-time:not(:empty))) { display: flex; flex-direction: column; gap: 4px; }
+  .pool .sj-top:has(.sj-time:empty) { display: none; }
+}
+@media (max-width: 374px) {
+  html body .field-day .job-acts:has(> :nth-child(3)) .btn { flex-direction: column; gap: 2px; min-height: 58px; font-size: .85rem; }
+  html body .field-day .field-tools .link { gap: 2px; padding: 0; font-size: .8rem; }
+  .waiting-jobs { padding-inline: 6px; font-size: .81rem; gap: 4px; }
+  .work-queues span { display: block; }
+  .work-queues button { font-size: .83rem; min-height: 52px; }
+  html body .day-date { font-size: .92rem; }
 }

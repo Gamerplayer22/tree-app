@@ -1,3 +1,4 @@
+import { shiftMs } from '../shifts.js';
 // The clock sheet: how long you've worked, and Clock out.
 import { html, fmtHours, fmtClock, weekStart, today, parseDay } from '../util.js';
 import { db, state, openTime, isOffice } from '../store.js';
@@ -11,7 +12,7 @@ export function clockSheet() {
     const dayStart = parseDay(today()).getTime();
     const monday = parseDay(weekStart(today())).getTime();
     const mine = [...db.times.values()].filter((t) => t.user_id === state.me.id);
-    const sum = (from) => mine.filter((t) => t.start >= from).reduce((ms, t) => ms + ((t.end || Date.now()) - t.start), 0);
+    const sum = (from) => mine.reduce((ms, t) => ms + shiftMs(t, from), 0);
     const job = open.job_id ? db.jobs.get(open.job_id) : null;
     return html`<p class="big-num">${fmtHours(Date.now() - open.start)}<small> h</small></p>
       <p>Since <b>${fmtClock(open.start)}</b>${job ? html` · ${job.title}` : ''}</p>

@@ -1,9 +1,9 @@
 // New lead: someone wants work done. One short form for the office and for crew leads in the field.
 // Saves the client (or reuses one with the same phone), their address and a job at the Lead stage;
 // the office writes the estimate from there.
-import { html, uid } from '../util.js';
+import { html, uid, fold } from '../util.js';
 import { db, save, services } from '../store.js';
-import { openSheet, closeSheet, busy, toast, ic } from '../ui.js';
+import { openSheet, closeSheet, confirmBox, busy, toast, ic } from '../ui.js';
 import { geocode } from '../geo.js';
 
 const digits = (v) => String(v || '').replace(/\D/g, '').slice(-10);
@@ -38,12 +38,13 @@ export function newLead() {
       ${services().map((sv) => html`<option value="${sv.id}">${sv.name}</option>`)}
     </select></label>
     <label class="field"><span>What do they need?</span><textarea name="what" rows="3" maxlength="4000" placeholder="Big maple over the garage, wants it trimmed before spring"></textarea></label>
+    <label hidden data-duplicate><input type="checkbox" name="separate"> Create a separate client with this phone number</label>
     <p class="form-error" role="alert"></p>
   </form>`;
   s.foot = () => html`<button class="btn" type="button" data-act="close-sheet">Cancel</button>
     <button class="btn primary" type="submit" form="lead-form">${ic('check', 18)}<span>Save lead</span></button>`;
   s.forms = {
-    lead: (form) => busy(form.querySelector('[type=submit]') || form, async () => {
+    lead: (form) => busy(document.querySelector('[form=lead-form]'), async () => {
       const f = Object.fromEntries(new FormData(form));
       const err = form.querySelector('.form-error');
       const name = String(f.name || '').trim();
@@ -54,17 +55,35 @@ export function newLead() {
       }
       const phone = String(f.phone || '').trim();
       const what = String(f.what || '').trim();
-      const known = digits(phone).length >= 7 ? [...db.clients.values()].find((c) => digits(c.phone) === digits(phone)) : null;
+      const separate = form.querySelector('[data-duplicate]');
+      const matches = !(f.separate && separate.dataset.number === digits(phone)) && digits(phone).length >= 7 ? [...db.clients.values()].filter(c => digits(c.phone) === digits(phone)) : [];
+      const sameName = matches.filter(c => fold(c.name) === fold(name));
+      let known = sameName.length === 1 ? sameName[0] : null;
+      if (!known && matches.length === 1 && await confirmBox('Use the existing client?', {
+        detail: phone + ' belongs to ' + matches[0].name + '. You entered ' + name + '.',
+        yes: 'Use existing', no: 'Review lead'
+      })) known = matches[0];
+      if (!known && matches.length) {
+        separate.hidden = false;
+        separate.dataset.number = digits(phone);
+        err.textContent = 'Check the phone number or choose to create a separate client.';
+        return;
+      }
       const ops = [];
       const clientId = known?.id || uid();
       if (!known) ops.push({ t: 'clients', id: clientId, new: true, set: { name, phone } });
       let placeId = '';
       const address = String(f.address || '').trim();
       if (address) {
-        placeId = uid();
         const set = { client_id: clientId, address, city: String(f.city || '').trim(), state: String(f.state || '').trim() };
-        const hit = await geocode(set);
-        ops.push({ t: 'places', id: placeId, new: true, set: hit ? { ...set, ...hit } : set });
+        const existing = known && [...db.places.values()].find(p => p.client_id === clientId &&
+          ['address', 'city', 'state'].every(k => fold(p[k]).trim() === fold(set[k]).trim()));
+        if (existing) placeId = existing.id;
+        else {
+          placeId = uid();
+          const hit = await geocode(set);
+          ops.push({ t: 'places', id: placeId, new: true, set: hit ? { ...set, ...hit } : set });
+        }
       }
       const job = { client_id: clientId, status: 'request', title: what.slice(0, 200) || 'New request' };
       if (placeId) job.place_id = placeId;

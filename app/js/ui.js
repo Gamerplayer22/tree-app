@@ -121,6 +121,7 @@ function paintSheet() {
       <button class="icon-btn" type="button" data-act="close-sheet" aria-label="Close">${raw(icon('x'))}</button>
     </header>
     <div class="sheet-body">${sheet.render()}</div>
+    <div class="sheet-notices" role="status" aria-live="polite" data-key="notices" data-keep></div>
     ${foot ? html`<footer class="sheet-foot">${raw(foot)}</footer>` : ''}
   </div>`);
 }
@@ -177,7 +178,7 @@ export function confirmBox(message, { yes = 'Yes', no = 'Cancel', danger = false
 
 // ---- toasts ----
 export function toast(message, { kind = '', ms = 3500 } = {}) {
-  const host = document.getElementById('toasts');
+  const host = dlg.open ? dlg.querySelector('.sheet-notices') : document.getElementById('toasts');
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.textContent = message;

@@ -4,7 +4,8 @@ import {
   html, raw, today, addDays, addMonths, weekStart, parseDay, iso, fmtDay, fmtTime, relDay, plural,
 } from '../util.js';
 import { db, state, save, isOffice, isLead, jobsOn, team, clientName, changed, placeOfJob, userName } from '../store.js';
-import { svcDot, people, jobLabel, empty, ic, toast, fail } from '../ui.js';
+import { firstOverlap, overlapMessage } from '../visits.js';
+import { confirmBox, svcDot, people, jobLabel, empty, ic, toast, fail } from '../ui.js';
 
 const ui = { mode: 'week', d: today(), who: null, day: null, pool: false };
 
@@ -29,11 +30,22 @@ function toSchedule() {
 
 export default {
   title: () => 'Schedule',
-  actions: () => (isOffice() ? html`<button class="btn primary add" type="button" aria-label="New job" data-act="new-job" data-date="${ui.mode === 'week' ? ui.d : ui.day || today()}">${ic('plus', 20)}<span>New job</span><span class="short">Job</span></button>` : ''),
+  actions: () => {
+    if (!isOffice()) return '';
+    const count = toSchedule().length;
+    return html`${count ? html`<button type="button" class="waiting-jobs" data-act="pool" aria-expanded="${ui.pool}">
+      ${ic('calplus', 18)}<span>To schedule</span> <b>${count}</b>
+    </button>` : ''}
+    <button class="btn primary add" type="button" aria-label="New job" data-act="new-job" data-date="${ui.d}">${ic('plus', 20)}<span>New job</span><span class="short">Job</span></button>`;
+  },
   enter: (p) => {
-    if (p.q.d && /^\d{4}-\d{2}-\d{2}$/.test(p.q.d)) ui.d = p.q.d;
+    if (p.q.d && /^\d{4}-\d{2}-\d{2}$/.test(p.q.d)) {
+      ui.d = p.q.d;
+      ui.pool = false;
+      ui.who = null;
+    }
     if (p.q.view === 'month' || p.q.view === 'week') ui.mode = p.q.view;
-    if (ui.mode === 'week') ui.day = null;
+    ui.day = ui.mode === 'month' ? ui.d : null;
     document.addEventListener('dragstart', onDragStart);
     document.addEventListener('dragover', onDragOver);
     document.addEventListener('dragleave', onDragLeave);
@@ -69,7 +81,6 @@ export default {
             <option value="me"${raw(who() === 'me' ? ' selected' : '')}>Just me</option>
             ${team().filter((u) => u.id !== state.me.id).map((u) => html`<option value="${u.id}"${raw(who() === u.id ? ' selected' : '')}>${u.name}</option>`)}
           </select></label>
-          ${pool.length ? html`<button type="button" class="btn filter-toggle${ui.pool ? ' has-filter' : ''}" data-act="pool" aria-expanded="${ui.pool}">${ic('calplus', 18)}To schedule <span class="count">${pool.length}</span></button>` : ''}
         </div>` : ''}
       </div>
       <div class="sched-body">
@@ -92,7 +103,7 @@ export default {
     step: (el) => {
       const n = Number(el.dataset.v);
       ui.d = ui.mode === 'week' ? addDays(ui.d, 7 * n) : addMonths(ui.d, n);
-      ui.day = null;
+      ui.day = ui.mode === 'month' ? ui.d : null;
       changed();
     },
     today: () => {
@@ -135,7 +146,7 @@ function rangeTitle() {
 }
 
 function card(job, compact = false) {
-  const office = isOffice();
+  const office = isOffice() && job.status === 'scheduled';
   const svc = db.services.get(job.service_id);
   const place = placeOfJob(job);
   return html`<button type="button" class="sj is-${job.status}" data-act="job" data-id="${job.id}" data-key="${job.id}"${raw(office ? ' draggable="true"' : '')} style="--c:${svc?.color || '#8a938e'}">
@@ -192,7 +203,7 @@ function month() {
         return html`<div class="mday ${out ? 'is-out' : ''} ${day === t ? 'is-today' : ''} ${day === sel ? 'is-sel' : ''}" role="gridcell" data-drop="${day}" data-key="${day}">
           <button type="button" class="mday-num" data-act="pick-day" data-day="${day}" aria-label="${fmtDay(day, { weekday: 'long', month: 'long', day: 'numeric' })}, ${plural(jobs.length, 'job')}">${parseDay(day).getDate()}</button>
           <div class="mday-jobs">
-            ${jobs.slice(0, 3).map((j) => html`<button type="button" class="mjob ${j.status === 'done' ? 'is-done' : ''}" data-act="job" data-id="${j.id}" data-key="${j.id}"${raw(isOffice() ? ' draggable="true"' : '')} style="--c:${db.services.get(j.service_id)?.color || '#8a938e'}"><i></i><span>${clientName(j.client_id)}</span></button>`)}
+            ${jobs.slice(0, 3).map((j) => html`<button type="button" class="mjob ${j.status === 'done' ? 'is-done' : ''}" data-act="job" data-id="${j.id}" data-key="${j.id}"${raw(isOffice() && j.status === 'scheduled' ? ' draggable="true"' : '')} style="--c:${db.services.get(j.service_id)?.color || '#8a938e'}"><i></i><span>${clientName(j.client_id)}</span></button>`)}
             ${jobs.length > 3 ? html`<button type="button" class="mmore" data-act="pick-day" data-day="${day}">+${jobs.length - 3} more</button>` : ''}
           </div>
           <span class="mdots" aria-hidden="true">${jobs.slice(0, 5).map((j) => html`<i style="--c:${db.services.get(j.service_id)?.color || '#8a938e'}"></i>`)}</span>
@@ -211,7 +222,7 @@ function month() {
 function poolPanel(pool) {
   return html`<aside class="pool" data-drop="">
     <h3>To schedule <span class="count">${pool.length}</span></h3>
-    <p class="muted small">Approved jobs without a day. Drag one onto a day, or open it to pick a day.</p>
+    <p class="muted small">Open an approved job to set its day and crew.</p>
     <div class="pool-jobs">${pool.map((j) => card(j))}</div>
   </aside>`;
 }
@@ -251,9 +262,12 @@ async function onDrop(e) {
   e.preventDefault();
   const job = db.jobs.get(id);
   const day = zone.dataset.drop || null;
-  if (!job || job.date === day) return;
+  if (!isOffice() || job?.status !== 'scheduled' || job.date === day) return;
   const set = { date: day };
-  if (day && ['request', 'estimate'].includes(job.status)) set.status = 'scheduled';
+  const hit = firstOverlap([{ ...job, ...set }], db.jobs.values(), id);
+  if (hit && !await confirmBox('Overlapping crew assignment', {
+    detail: overlapMessage(hit, userName, clientName), yes: 'Move anyway', no: 'Keep original day'
+  })) return;
   try {
     await save({ t: 'jobs', id, set });
     toast(day ? `Moved to ${relDay(day)}.` : 'Moved back to “To schedule”.');

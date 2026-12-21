@@ -1,3 +1,4 @@
+import { shiftMs } from '../shifts.js';
 import { finalInvoice } from '../balances.js';
 // Home: today's projects, then what's waiting on an estimate or an invoice.
 // Crews see their own day, what's coming up, and their hours.
@@ -16,6 +17,7 @@ import { payState, payLabel } from './job.js';
 const show = { lead: false, est: false, inv: false };
 let nextWatch = null;
 let selectedDay = '';
+let queue = 'jobs';
 let status = '';
 const filters = [['', 'All jobs'], ['scheduled', 'Scheduled'], ['in_progress', 'Working'], ['done', 'Done']];
 
@@ -27,10 +29,11 @@ function dayName(day) {
 
 export default {
   title: () => 'Home',
-  heading: () => (isOffice() ? dayName(viewDay()) : 'My day'),
+  heading: () => (isOffice() ? 'Home' : 'My day'),
   count: () => (isOffice() ? null : plural(jobsOn(today()).filter(visibleJob).length, 'job')),
   actions: () => (isOffice()
-    ? html`<button class="btn primary add" type="button" aria-label="New job" data-act="new-job" data-date="${selectedDay}">${ic('plus', 20)}<span>New job</span><span class="short">Job</span></button>`
+    ? html`<button class="btn primary add home-add" type="button" aria-label="New job" data-act="new-job" data-date="${viewDay()}">${ic('plus', 20)}<span>New job</span><span class="short">Job</span></button>
+      ${queue === 'invoice' ? html`<a class="billing-link" href="#/stats">Money Map ${ic('right', 16)}</a>` : ''}`
     : isLead() ? html`<button class="btn primary add" type="button" aria-label="New lead" data-act="new-lead">${ic('addPerson', 22)}<span>New lead</span><span class="short">Lead</span></button>` : ''),
   render: () => (isOffice() ? officeHome() : crewHome()),
   // The pinned "Start next job" button only shows once that job's own Start button has scrolled away.
@@ -43,13 +46,22 @@ export default {
     nextWatch.observe(target);
   },
   leave: () => nextWatch?.disconnect(),
-  enter: () => { selectedDay = status = ''; },
+  enter: () => { selectedDay = status = ''; queue = 'jobs'; },
   on: {
+    queue: el => { queue = el.dataset.queue; changed(); },
     'day-step': (el) => {
       const delta = Number(el.dataset.delta);
       selectedDay = delta ? addDays(selectedDay || today(), delta) : '';
       if (selectedDay === today()) selectedDay = '';
       status = '';
+      changed();
+    },
+    summary: el => {
+      const target = el.dataset.target;
+      if (target === 'hours') { location.hash = '#/stats?tab=hours'; return; }
+      if (target === 'ready' || target === 'open') { location.hash = '#/stats?show=' + target; return; }
+      status = target === 'unassigned' ? 'unassigned' : '';
+      queue = 'jobs';
       changed();
     },
     'day-filter': (el) => {
@@ -79,7 +91,7 @@ export default {
   },
 };
 
-function dayHeader(day, jobs) {
+function dayHeader(day) {
   const rel = dayName(day);
   const date = fmtDay(day, ['Today', 'Tomorrow', 'Yesterday'].includes(rel) ? { weekday: 'long', month: 'long', day: 'numeric' } : { month: 'long', day: 'numeric', year: 'numeric' });
   return html`<div class="day-bar">
@@ -140,7 +152,7 @@ function jobCard(job, { actions = false } = {}) {
 }
 
 function section(title, count, body, extra = '', symbol = 'schedule', tone = 'green') {
-  return html`<section class="panel list-sec">
+  return html`<section class="panel list-sec" data-section="${symbol}">
     <header class="panel-head"><h2>${secIcon(symbol, tone)}${title}${count != null ? html` <span class="count">${count}</span>` : ''}</h2>${extra}</header>
     ${body}
   </section>`;
@@ -167,7 +179,8 @@ function officeHome() {
   if (selectedDay === today()) selectedDay = '';
   const day = selectedDay || today();
   const daily = jobsOn(day).filter(visibleJob);
-  const tj = daily.filter(j => !status || j.status === status);
+  const unassigned = j => !j.people?.length && !['done','canceled'].includes(j.status);
+  const tj = daily.filter(j => status === 'unassigned' ? unassigned(j) : !status || j.status === status);
   const needEstimate = jobs.filter((j) => j.status === 'request').sort((a, b) => (a.created || 0) - (b.created || 0));
   const waiting = jobs.filter((j) => j.status === 'estimate').sort((a, b) => String(a.est_sent || '').localeCompare(String(b.est_sent || '')));
   const ready = jobs.filter((j) => j.status === 'done' && !invoicesOfJob(j.id).some(finalInvoice)).sort((a, b) => String(a.done || '').localeCompare(String(b.done || '')));
@@ -178,11 +191,13 @@ function officeHome() {
 
   const readyTotal = ready.reduce((sum, j) => sum + totals(j.items, j.tax).total, 0);
   const overdue = unpaid.filter((i) => payState(i) === 'late').length;
-  const nobody = daily.filter((j) => !(j.people || []).length && !['done', 'canceled'].includes(j.status)).length;
+  const nobody = daily.filter(unassigned).length;
   const clocked = [...db.times.values()].filter((t) => !t.end).length;
-  const fact = (label, value, note = '', tone = '') => html`<div class="${tone}"><dt>${label}</dt><dd>${value}</dd>${note ? html`<small>${note}</small>` : ''}</div>`;
+  const fact = (label, value, note = '', tone = '', action = '') => html`<div class="${tone}"><dt>${action ? html`<button type="button" data-act="summary" data-target="${action}">${label}</button>` : label}</dt><dd>${value}</dd>${note ? html`<small>${note}</small>` : ''}</div>`;
 
-  return html`<div class="home-grid office-day">
+  const queues = [['jobs', 'Jobs', daily.length], ['addPerson', 'Leads', needEstimate.length],
+    ['estimate', 'Estimates', waiting.length], ['invoice', 'Invoices', invRows.length]];
+  return html`<div class="home-grid office-day" data-show="${queue}">
     <div class="day-main">
     ${isOwner() && state.accountRequests.length ? html`<a class="pending-link" href="#/settings/team">
       ${ic('team', 20)}${plural(state.accountRequests.length, 'account request')} pending <span>Review ${ic('right', 17)}</span>
@@ -190,16 +205,20 @@ function officeHome() {
     ${state.passwordRequests.length ? html`<a class="pending-link" href="#/settings/team">
       ${ic('key', 20)}${plural(state.passwordRequests.length, 'password request')} <span>Set a new one ${ic('right', 17)}</span>
     </a>` : ''}
-    ${dayHeader(day, daily)}
+    <div class="work-queues" role="group" aria-label="Office lists">
+      ${queues.map(([id, label, count]) => html`<button type="button" data-act="queue" data-queue="${id}" aria-pressed="${queue === id}">${label} <span>${count}</span></button>`)}
+    </div>
+    ${dayHeader(day)}
     <dl class="day-stats" aria-label="This day at a glance">
-      ${fact(selectedDay ? 'Jobs' : 'Jobs today', daily.length, `${daily.filter((j) => j.status === 'in_progress').length} working · ${daily.filter((j) => j.status === 'done').length} done`)}
-      ${fact('Unassigned', nobody, nobody ? 'need a crew' : 'everyone has a crew', nobody ? 'warn' : '')}
-      ${fact('On the clock', clocked, clocked === 1 ? 'person' : 'people')}
-      ${fact('Ready to invoice', money(readyTotal), plural(ready.length, 'job'))}
-      ${fact('Unpaid', money(unpaidTotal), overdue ? `${overdue} overdue` : 'none overdue', overdue ? 'warn' : '')}
+      ${fact(selectedDay ? 'Jobs' : 'Jobs today', daily.length, `${daily.filter((j) => j.status === 'in_progress').length} working · ${daily.filter((j) => j.status === 'done').length} done`, '', 'all')}
+      ${fact('Unassigned', nobody, nobody ? 'need a crew' : 'none waiting', nobody ? 'warn' : '', 'unassigned')}
+      ${fact('On the clock', clocked, clocked === 1 ? 'person' : 'people', '', 'hours')}
+      ${fact('Ready to invoice', money(readyTotal), plural(ready.length, 'job'), '', 'ready')}
+      ${fact('Unpaid', money(unpaidTotal), overdue ? `${overdue} overdue` : 'none overdue', overdue ? 'warn' : '', 'open')}
     </dl>
     <section aria-label="Jobs for ${fmtDay(day)}" class="agenda">
       <header class="panel-head"><h2>${secIcon('schedule', 'green')}Jobs <span class="count">${daily.length}</span></h2>${dayFilters(daily)}</header>
+      ${status === 'unassigned' ? html`<button type="button" class="link clear-queue" data-act="day-filter" data-status="">Unassigned only · Show all jobs</button>` : ''}
       ${tj.length ? html`<div class="agenda-labels"><span>Time</span><span>Client & location</span><span>Work</span><span>Crew</span><span>Status</span></div>
         <div class="job-list">${tj.map(j => jobCard(j))}</div>`
         : status ? empty('No matching jobs.', '', html`<button class="btn" data-act="day-filter" data-status="">Show all jobs</button>`)
@@ -285,8 +304,9 @@ function crewHome() {
     for (const j of jobsOn(day)) if (isMine(j)) upcoming.push(j);
   }
   const monday = parseDay(weekStart(today())).getTime();
-  const mine = [...db.times.values()].filter((t) => t.user_id === state.me.id && t.start >= monday);
-  const ms = mine.reduce((sum, t) => sum + ((t.end || Date.now()) - t.start), 0);
+  const nextMonday = parseDay(addDays(weekStart(today()), 7)).getTime();
+  const mine = [...db.times.values()].filter((t) => t.user_id === state.me.id && t.start < nextMonday && (t.end ?? Date.now()) > monday);
+  const ms = mine.reduce((sum, t) => sum + shiftMs(t, monday, nextMonday), 0);
 
   return html`<div class="home-grid field-day">
     <section class="assignments" aria-label="My jobs today">

@@ -128,3 +128,15 @@ export function mapsLink(place) {
 export const placeLine = (p) => (p ? [p.address, p.city].filter(Boolean).join(', ') : '');
 export const docNo = (no) => (/^\d+$/.test(String(no)) ? `#${no}` : String(no || ''));
 export const placeFull = (p) => (p ? [p.address, [p.city, [p.state, p.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join(', ') : '');
+
+// Resolve the actual property on a search hit, including multi-address clients.
+export function clientSearch(query) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  const number = /^[+()\d.\s-]+$/.test(query) ? digits(query) : '';
+  return (client, place) => {
+    if (!words.length) return true;
+    if (number.length >= 3 && digits(client.phone).includes(number)) return true;
+    const text = fold([client.name, client.email, client.phone, placeFull(place)].join(' '));
+    return words.every(word => text.includes(word));
+  };
+}

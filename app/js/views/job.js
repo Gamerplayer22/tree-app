@@ -1,13 +1,14 @@
+import { repeatVisits, firstOverlap, overlapMessage } from '../visits.js';
 import { finalInvoice } from '../balances.js';
 // One job, from request to estimate, schedule, work, done and invoice.
 // Opens as a dialog from anywhere (Home, a client, the map, the schedule).
 import {
   docNo,
   html, raw, uid, today, addDays, relDay, fmtTime, fmtDay, money, totals, toCents, centsInput,
-  placeLine, mapsLink, phoneLink, fold,
+  placeLine, mapsLink, phoneLink, clientSearch,
 } from '../util.js';
 import {
-  db, state, save, isOffice, services, team, crews, clients, placesOf, invoicesOfJob, placeOfJob, userName, isMine, photosOf,
+  db, state, save, isOffice, services, team, crews, clients, placesOf, invoicesOfJob, placeOfJob, userName, clientName, isMine, photosOf,
  canWork,
 } from '../store.js';
 import { openSheet, closeSheet, busy, toast, confirmBox, jobLabel, svcDot, people, avatar, ic, empty, sheetTop } from '../ui.js';
@@ -40,7 +41,7 @@ function blankDraft(prefill) {
   const clientId = prefill.client_id || '';
   return {
     client_id: clientId,
-    place_id: clientId ? placesOf(clientId)[0]?.id || '' : '',
+    place_id: clientId ? prefill.place_id || placesOf(clientId)[0]?.id || '' : '',
     service_id: prefill.service_id || '',
     title: prefill.title || '',
     notes: '',
@@ -119,6 +120,7 @@ function jobSheet(id, prefill = {}) {
   const persist = async (el, patch, message) => busy(el, async () => {
     await save({ t: 'jobs', id: s.id, set: patch });
     if (message) toast(message);
+    return true;
   });
 
   s.on = {
@@ -138,12 +140,12 @@ function jobSheet(id, prefill = {}) {
     'cancel-edit': () => {
       if (!s.id) return closeSheet();
       s.editing = false;
+      s.repeat = { every: 0, times: 6 };
       s.update();
       sheetTop();
     },
     'pick-client': (el) => {
-      const places = placesOf(el.dataset.id);
-      set({ client_id: el.dataset.id, place_id: places[0]?.id || '' });
+      set({ client_id: el.dataset.id, place_id: el.dataset.place || '' });
       s.clientQ = '';
     },
     'change-client': () => set({ client_id: '', place_id: '' }),
@@ -184,7 +186,7 @@ function jobSheet(id, prefill = {}) {
       s.draft.items.splice(Number(el.dataset.i), 1);
       s.update();
     },
-    'quick-date': (el) => set({ date: el.dataset.date, status: ['request', 'estimate'].includes(s.draft.status) ? s.draft.status : 'scheduled' }),
+    'quick-date': (el) => set({ date: el.dataset.date }),
     'save-job': (el) => busy(el, () => saveDraft(s)),
     'delete-job': async (el) => {
       const j = job();
@@ -204,11 +206,14 @@ function jobSheet(id, prefill = {}) {
         toast('Add what the work costs first.');
         return;
       }
-      await persist(el, { status: 'estimate', est_sent: today() }, 'Estimate marked as sent.');
-      printEstimate(j.id);
+      if (await persist(el, { status: 'estimate', est_sent: today() }, 'Estimate marked as sent.')) await printEstimate(j.id);
     },
     'print-estimate': () => printEstimate(s.id),
-    approve: (el) => persist(el, { status: 'scheduled' }, 'Approved. Now pick a day.').then(() => s.on['edit-job']({ dataset: { focus: 'date' } })),
+    approve: async (el) => {
+      if (await persist(el, { status: 'scheduled' }, 'Approved. Now pick a day.')) {
+        s.on['edit-job']({ dataset: { focus: 'date' } });
+      }
+    },
     decline: async (el) => {
       if (await confirmBox('Mark this job as canceled?', { yes: 'Cancel job', danger: true })) await persist(el, { status: 'canceled' }, 'Job canceled.');
     },
@@ -262,7 +267,7 @@ function jobSheet(id, prefill = {}) {
       s.noteDraft = el.value;
     },
     times: (el) => {
-      s.repeat.times = Math.max(2, Math.min(26, Number(el.value) || 2));
+      s.repeat.times = Number(el.value);
     },
   };
   s.change = {
@@ -293,7 +298,7 @@ function nextAction(job) {
     switch (job.status) {
       case 'request':
         lines.push((job.items || []).length
-          ? btn('send-estimate', 'Send estimate', 'send')
+          ? btn('send-estimate', 'Mark sent & print', 'print')
           : html`<button class="btn primary" type="button" data-act="edit-job" data-focus="price">${ic('estimate', 18)}<span>Write estimate</span></button>`);
         lines.push(btn('approve', 'Skip estimate, schedule it', '', ''));
         break;
@@ -304,13 +309,20 @@ function nextAction(job) {
         break;
       case 'scheduled':
         if (!job.date) lines.push(html`<button class="btn primary" type="button" data-act="edit-job" data-focus="date">${ic('schedule', 18)}<span>Pick a day</span></button>`);
-        else lines.push(btn('start', 'Start job', 'play'));
+        else {
+          lines.push(btn('start', 'Start job', 'play'));
+          lines.push(html`<button class="btn" type="button" data-act="edit-job" data-focus="date">${ic('schedule', 18)}Reschedule</button>`);
+        }
         break;
       case 'in_progress':
         lines.push(btn('finish', 'Mark done', 'check'));
         break;
       case 'done':
         if (!inv.some(finalInvoice)) lines.push(btn('create-invoice', 'Create invoice', 'invoice'));
+        else {
+          const final = inv.find(finalInvoice);
+          lines.push(html`<button class="btn primary" type="button" data-act="open-invoice" data-id="${final.id}">${ic('invoice', 18)}Open invoice ${docNo(final.no)}</button>`);
+        }
         lines.push(btn('not-done', 'Undo completion', 'undo', 'ghost'));
         break;
       case 'canceled':
@@ -424,13 +436,25 @@ function clientPicker(s) {
       </select></label>` : places.length ? html`<p class="muted">${placeLine(places[0])}</p>` : ''}
     </div>`;
   }
-  const q = fold(s.clientQ.trim());
-  const found = q ? clients().filter((c) => fold(c.name).includes(q) || placesOf(c.id).some((p) => fold(p.address).includes(q))).slice(0, 6) : [];
+  const q = s.clientQ.trim();
+  const matches = clientSearch(q);
+  const found = [];
+  if (q) {
+    for (const client of clients()) {
+      const places = placesOf(client.id);
+      if (!places.length && matches(client)) found.push({ client });
+      for (const place of places) {
+        if (matches(client, place)) found.push({ client, place });
+        if (found.length >= 6) break;
+      }
+      if (found.length >= 6) break;
+    }
+  }
   return html`<div class="field">
     <label for="jf-client">Client</label>
-    <input id="jf-client" type="search" placeholder="Search by name or address" autocomplete="off" value="${s.clientQ}" data-in="client-q" autofocus>
+    <input id="jf-client" type="search" placeholder="Name, phone or address" autocomplete="off" value="${s.clientQ}" data-in="client-q" autofocus>
     ${q ? html`<div class="pick-list">
-      ${found.map((c) => html`<button type="button" class="row-btn" data-act="pick-client" data-id="${c.id}"><b>${c.name}</b><span class="muted">${placeLine(placesOf(c.id)[0])}</span></button>`)}
+      ${found.map(({ client: c, place }) => html`<button type="button" class="row-btn" data-act="pick-client" data-id="${c.id}" data-place="${place?.id || ''}"><b>${c.name}</b><span class="muted">${placeLine(place) || c.phone}</span></button>`)}
       <button type="button" class="row-btn add" data-act="new-client">${ic('plus', 18)}<span>New client “${s.clientQ.trim()}”</span></button>
     </div>` : ''}
   </div>`;
@@ -493,7 +517,7 @@ function editForm(s) {
         <label class="field"><span>Repeat</span><select data-change="every">
           ${[[0, 'Doesn’t repeat'], [1, 'Every week'], [2, 'Every 2 weeks'], [4, 'Every 4 weeks']].map(([v, l]) => html`<option value="${v}"${raw(v === s.repeat.every ? ' selected' : '')}>${l}</option>`)}
         </select></label>
-        ${s.repeat.every ? html`<label class="field"><span>How many visits</span><input type="number" min="2" max="26" value="${s.repeat.times}" data-in="times"></label>` : ''}
+        ${s.repeat.every ? html`<label class="field"><span>Visits including the first</span><input type="number" min="2" max="26" value="${s.repeat.times}" data-in="times"></label>` : ''}
       </div>` : ''}
     </fieldset>
 
@@ -514,14 +538,24 @@ async function saveDraft(s) {
     document.getElementById('jf-client')?.focus();
     return;
   }
-  const set = fieldsOf(d);
+  if (s.repeat.every && !d.date) {
+    document.getElementById('jf-date')?.focus();
+    return toast('Pick the first day for repeating work.', { kind: 'bad' });
+  }
+  if (s.repeat.every && (!Number.isInteger(s.repeat.times) || s.repeat.times < 2 || s.repeat.times > 26)) {
+    document.querySelector('[data-in=times]')?.focus();
+    return toast('Choose 2 to 26 visits including the first one.', { kind: 'bad' });
+  }
+  const fields = fieldsOf(d);
+  const set = { ...fields };
   const before = s.id ? db.jobs.get(s.id) : null;
   let status = d.status;
   // Giving a request a day means it was approved: it moves to Scheduled
   // (unless the stage was changed by hand in this same edit).
   if (d.date && ['request', 'estimate'].includes(status) && (!before || (!before.date && before.status === status))) status = 'scheduled';
   set.status = status;
-  if (status === 'done' && !before?.done) set.done = today();
+  if (status === 'done' && s.base?.status !== 'done') set.done = today();
+  if (status !== 'done' && s.base?.status === 'done') set.done = null;
 
   const ops = [];
   const firstId = s.id || uid();
@@ -534,13 +568,16 @@ async function saveDraft(s) {
   } else {
     ops.push({ t: 'jobs', id: firstId, new: true, set });
   }
-  if (s.repeat.every && d.date) {
-    for (let i = 1; i < s.repeat.times; i++) {
-      ops.push({ t: 'jobs', id: uid(), new: true, set: { ...set, date: addDays(d.date, 7 * s.repeat.every * i), status: 'scheduled' } });
-    }
+  const repeats = repeatVisits(fields, s.repeat.every, s.repeat.times);
+  for (const visit of repeats) ops.push({ t: 'jobs', id: uid(), new: true, set: visit });
+  if (repeats.length || ['date','time','hours','people','status'].some(key => key in set)) {
+    const hit = firstOverlap([{ ...before, ...set }, ...repeats], db.jobs.values(), s.id);
+    if (hit && !await confirmBox('Overlapping crew assignment', {
+      detail: overlapMessage(hit, userName, clientName), yes: 'Schedule anyway', no: 'Review times'
+    })) return;
   }
   if (ops.length) await save(ops);
-  toast(ops.length > 1 ? `Saved ${ops.length} visits.` : !ops.length ? 'Nothing changed.' : s.id ? 'Job saved.' : 'Job added.');
+  toast(repeats.length ? `Scheduled ${repeats.length + 1} visits.` : !ops.length ? 'Nothing changed.' : s.id ? 'Job saved.' : 'Job added.');
   s.id = firstId;
   s.editing = false;
   s.repeat.every = 0;

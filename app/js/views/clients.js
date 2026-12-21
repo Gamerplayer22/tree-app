@@ -1,7 +1,7 @@
 // Clients: a fast searchable list beside the selected client's record.
 import {
   docNo,
-  html, raw, uid, fold, digits, relDay, fmtDay, money, placeLine, placeFull, mapsLink, phoneLink, plural,
+  html, raw, uid, clientSearch, relDay, fmtDay, money, placeLine, placeFull, mapsLink, phoneLink, plural,
 } from '../util.js';
 import {
   db, save, isOffice, clients, placesOf, jobsOf, invoicesOf, invoiceBalance, clientStage, clientServices, services, changed, photosOfClient,
@@ -90,16 +90,12 @@ export default {
 
 // ---- the list ----
 function matches() {
-  const words = fold(ui.q).split(/\s+/).filter(Boolean);
-  const qDigits = digits(ui.q);
+  const matchesProperty = clientSearch(ui.q);
   return clients().filter((c) => {
     if (!ui.inactive && c.status === 'inactive') return false;
     if (ui.stage && clientStage(c.id) !== ui.stage) return false;
     if (ui.service && !clientServices(c.id).has(ui.service)) return false;
-    if (!words.length) return true;
-    const hay = fold([c.name, c.email, ...placesOf(c.id).map(placeFull)].join(' '));
-    if (words.every((w) => hay.includes(w))) return true;
-    return qDigits.length >= 3 && digits(c.phone).includes(qDigits);
+    return !ui.q || matchesProperty(c) || placesOf(c.id).some(place => matchesProperty(c, place));
   });
 }
 
@@ -109,6 +105,7 @@ function monogram(c) {
 
 function list(selected) {
   const found = matches();
+  const matchesProperty = clientSearch(ui.q);
   ui.found = found.length;
   const active = [ui.service, ui.stage, ui.inactive].filter(Boolean).length;
   const counts = { request: 0, estimate: 0, process: 0, good: 0 };
@@ -134,7 +131,7 @@ function list(selected) {
     </div>
     ${found.length ? html`<div class="directory-head" aria-hidden="true"><span>Client</span><span>Phone</span><span>Services</span><span>Status</span></div><ul class="client-list">
       ${found.slice(0, ui.limit).map((c) => {
-        const place = placesOf(c.id)[0];
+        const place = placesOf(c.id).find(p => matchesProperty(c, p));
         const svc = [...clientServices(c.id)];
         const tel = phoneLink(c.phone);
         return html`<li data-key="${c.id}"><a class="client-row" href="#/clients/${c.id}"${raw(c.id === selected ? ' aria-current="true"' : '')}>
@@ -197,6 +194,7 @@ function clientRecord(c) {
               : office ? html`<span class="muted small">Not on the map yet</span>
                 ${p.address ? html`<button class="btn sm" type="button" data-act="find-place" data-id="${p.id}">Find it</button>` : ''}
                 <button class="btn sm" type="button" data-act="pin-place" data-id="${p.id}">${ic('pin', 16)}<span>Set on map</span></button>` : ''}
+            ${office && places.length > 1 ? html`<button class="btn sm" type="button" data-act="new-job" data-client="${c.id}" data-place="${p.id}">${ic('plus', 16)}Job here</button>` : ''}
             ${office ? html`<button class="btn sm ghost" type="button" data-act="edit-place" data-client="${c.id}" data-id="${p.id}">Edit</button>` : ''}
           </div>
         </div>`) : html`<span class="muted">No address yet</span>`}

@@ -1,8 +1,8 @@
 // Map: every client house, colored by where its work stands (or by service),
 // with a list of what's in view beside it.
-import { html, raw, placeLine, mapsLink, relDay, fold, plural } from '../util.js';
+import { html, raw, placeLine, mapsLink, relDay, clientSearch, plural } from '../util.js';
 import {
-  db, isOffice, services, placeStage, placeServices, jobsOf, save, changed, clientName,
+  db, isOffice, services, placeStage, placeServices, jobsOf, save, changed, clientName, placeOfJob,
 } from '../store.js';
 import { STAGE, jobLabel, svcDot, ic, openSheet, closeSheet, busy, toast } from '../ui.js';
 import { MiniMap, lngX, latY } from '../minimap.js';
@@ -41,14 +41,9 @@ function allPoints() {
   return out;
 }
 
-function matchesQuery(p) {
-  if (!ui.q) return true;
-  const q = fold(ui.q.trim());
-  return fold(`${p.client.name} ${placeLine(p.place)} ${p.client.phone || ''}`).includes(q);
-}
-
 function shown(points) {
-  return points.filter((p) => ui.stages.has(p.stage) && svcShown(p) && matchesQuery(p));
+  const matches = clientSearch(ui.q);
+  return points.filter((p) => ui.stages.has(p.stage) && svcShown(p) && matches(p.client, p.place));
 }
 
 const svcShown = (p) => !ui.svcOff.size || !p.svc.length || p.svc.some((id) => !ui.svcOff.has(id));
@@ -71,6 +66,11 @@ export default {
   enter: (p) => {
     ui.limit = 80;
     if (p.q.place) {
+      ui.list = false;
+      ui.q = '';
+      popHits = [];
+      ui.stages = new Set(STAGE_KEYS);
+      ui.svcOff.clear();
       ui.sel = p.q.place;
       ui.view = null;
     }
@@ -92,6 +92,10 @@ export default {
     }
     const vis = shown(pts);
     const missing = [...db.places.values()].filter((pl) => pl.lat == null && db.clients.get(pl.client_id)?.status !== 'inactive').length;
+    if (ui.sel && !vis.some(p => p.id === ui.sel)) {
+      ui.sel = null;
+      popHits = [];
+    }
     const active = activeFilters();
     const listCount = (ui.q ? vis : vis.filter(inView)).length;
     return html`<div class="mapview ${ui.list ? 'list-open' : ''}">
@@ -283,7 +287,7 @@ function renderPopup() {
   }
   const client = db.clients.get(place.client_id);
   const stage = placeStage(place.id);
-  const open = jobsOf(place.client_id).filter((j) => !['done', 'canceled'].includes(j.status) && (!j.place_id || j.place_id === place.id)).slice(0, 3);
+  const open = jobsOf(place.client_id).filter((j) => !['done', 'canceled'].includes(j.status) && placeOfJob(j)?.id === place.id).slice(0, 3);
   const dir = mapsLink(place);
   pop.innerHTML = String(html`<div class="pop-in">
     <button class="icon-btn pop-x" type="button" data-act="pop-close" aria-label="Close">${ic('x', 18)}</button>
@@ -294,7 +298,7 @@ function renderPopup() {
     ${popHits.length > 1 ? html`<p class="muted small">Also here: ${popHits.filter((h) => h !== place.id).slice(0, 4).map((h, i) => html`${i ? ', ' : ''}<button type="button" class="link" data-act="pop-pick" data-id="${h}">${clientName(db.places.get(h)?.client_id)}</button>`)}</p>` : ''}
     <div class="link-row">
       <a class="btn sm" href="#/clients/${place.client_id}">${ic('user', 16)}<span>Client</span></a>
-      ${isOffice() ? html`<button class="btn sm" type="button" data-act="new-job" data-client="${place.client_id}">${ic('plus', 16)}<span>Job</span></button>` : ''}
+      ${isOffice() ? html`<button class="btn sm" type="button" data-act="new-job" data-client="${place.client_id}" data-place="${place.id}">${ic('plus', 16)}<span>Job</span></button>` : ''}
       ${dir ? html`<a class="btn sm" href="${dir}" target="_blank" rel="noopener">${ic('directions', 16)}<span>Go</span></a>` : ''}
     </div>
   </div>`);
@@ -308,6 +312,7 @@ function placePopup() {
   if (!pop || !popAt || !map || pop.hidden) return;
   const { x, y } = map.project(popAt.x, popAt.y);
   const off = x < 0 || y < 0 || x > map.w || y > map.h;
+  pop.classList.toggle('offscreen', off);
   pop.style.visibility = off ? 'hidden' : 'visible';
   pop.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
   const card = pop.firstElementChild;

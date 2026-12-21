@@ -1,3 +1,4 @@
+import { shiftMs } from '../shifts.js';
 // Stats (owner and supervisors): money, work done, and everyone's hours.
 import {
   html, raw, today, addDays, addMonths, parseDay, iso, fmtDay, money, fmtHours, pad, fmtClock, plural,
@@ -8,6 +9,7 @@ import { db, isOwner, save, services, team, clientName, changed, userName, isOff
 import { ic, openSheet, closeSheet, busy, toast, confirmBox, empty, avatar } from '../ui.js';
 
 const TABS = [['map', 'Money Map'], ['money', 'Invoices'], ['work', 'Work'], ['hours', 'Hours']];
+let detail = '';
 const ui = { period: 'month', tab: 'map', person: '' };
 // Short names for the period switch: the actual month and year, so the four fit on a phone.
 function shortPeriod(k) {
@@ -34,11 +36,21 @@ const inRange = (day, [a, b]) => day && day >= a && day < b;
 
 export default {
   title: () => 'Stats',
+  route: p => { if (p.q.tab && TABS.some(([id]) => id === p.q.tab)) ui.tab = p.q.tab; },
   enter: (p) => {
+    detail = p.q.show === 'ready' ? '.mm-ready' : p.q.show === 'open' ? '.mm-source' : '';
     ui.tab = TABS.some(([id]) => id === p.q.tab) ? p.q.tab : 'map';
   },
   actions: () => ui.tab === 'map' && isOwner() ? html`<button class="btn primary add" type="button" aria-label="Add expense" data-act="expense">${ic('plus', 20)}<span>Add expense</span><span class="short">Expense</span></button>` : '',
-  after: renderMoneyMap,
+  after: el => {
+    renderMoneyMap(el);
+    if (detail) {
+      const selector = detail;
+      detail = '';
+      history.replaceState(history.state, '', '#/stats');
+      el.querySelector(selector)?.click();
+    }
+  },
   render: () => {
     if (!isOffice()) return empty('Stats are for the office.');
     const r = range();
@@ -59,6 +71,7 @@ export default {
     expense: () => expenseSheet(),
     tab: (el) => {
       ui.tab = el.dataset.v;
+      history.replaceState(history.state, '', '#/stats?tab=' + ui.tab);
       changed();
     },
     period: (el) => {
@@ -181,12 +194,13 @@ function workTab(r) {
 function hoursTab(r) {
   const from = parseDay(r[0]).getTime();
   const to = parseDay(r[1]).getTime();
-  const entries = [...db.times.values()].filter((t) => t.start >= from && t.start < to).sort((a, b) => b.start - a.start);
+  const entries = [...db.times.values()].filter((t) => t.start < to && (t.end ?? Date.now()) > from).sort((a, b) => b.start - a.start);
   const per = new Map();
   for (const t of entries) {
     const p = per.get(t.user_id) || { ms: 0, days: new Set(), open: false };
-    p.ms += (t.end || Date.now()) - t.start;
-    p.days.add(iso(new Date(t.start)));
+    p.ms += shiftMs(t, from, to);
+    const last = iso(new Date(Math.min(to, t.end ?? Date.now()) - 1));
+    for (let day = iso(new Date(Math.max(from, t.start))); day <= last; day = addDays(day, 1)) p.days.add(day);
     if (!t.end) p.open = true;
     per.set(t.user_id, p);
   }
@@ -210,7 +224,7 @@ function hoursTab(r) {
         ${list.length ? html`<table class="table"><thead><tr><th>Day</th>${ui.person ? '' : html`<th>Who</th>`}<th>In – out</th><th class="num">Hours</th><th></th></tr></thead><tbody>
           ${list.slice(0, 200).map((t) => html`<tr><td>${fmtDay(iso(new Date(t.start)))}</td>${ui.person ? '' : html`<td>${userName(t.user_id)}</td>`}
             <td>${fmtClock(t.start)} – ${t.end ? fmtClock(t.end) : html`<span class="state state-in_progress">now</span>`}</td>
-            <td class="num">${fmtHours((t.end || Date.now()) - t.start)}</td>
+            <td class="num">${fmtHours(shiftMs(t, from, to))}</td>
             <td class="num"><button type="button" class="icon-btn" data-act="edit-time" data-id="${t.id}" aria-label="Fix this shift">${ic('edit', 16)}</button></td></tr>`)}
         </tbody></table>` : html`<p class="muted">No shifts.</p>`}
       </section>
@@ -250,7 +264,7 @@ function timeSheet(id, personId = '') {
     save: (el) => busy(el, async () => {
       const start = new Date(`${d.day}T${d.start || '00:00'}`).getTime();
       let end = d.end ? new Date(`${d.day}T${d.end}`).getTime() : null;
-      if (end != null && end <= start) end += 864e5;
+      if (end != null && end <= start) end = new Date(`${addDays(d.day, 1)}T${d.end}`).getTime();
       if (!Number.isFinite(start)) throw new Error('Pick a day and a start time.');
       await save(t ? { t: 'times', id, set: { start, end, note: d.note } } : { t: 'times', new: true, set: { user_id: d.user_id, start, end, note: d.note } });
       closeSheet();
