@@ -15,7 +15,7 @@ const dist = join(root, 'dist');
 const mod = await import(process.env.ESBUILD || 'esbuild');
 const esbuild = mod.build ? mod : mod.default;
 
-const STATIC = ['manifest.webmanifest', '_headers', 'icon.svg', 'icon-192.png', 'icon-512.png', 'fonts/instrument-sans.woff2', 'fonts/OFL.txt'];
+const STATIC = ['manifest.webmanifest', '_headers', 'logo.png', 'favicon.png', 'icon-192.png', 'icon-512.png', 'fonts/instrument-sans.woff2', 'fonts/OFL.txt'];
 const exists = (p) => access(p).then(() => true, () => false);
 const url = (file) => '/' + relative(dist, join(root, file)).split(sep).join('/');
 
@@ -55,7 +55,7 @@ async function build() {
   const version = createHash('sha256').update(assets.join('|')).digest('hex').slice(0, 10);
   const sw = (await readFile(join(app, 'sw.js'), 'utf8'))
     .replace('__VERSION__', version)
-    .replace('[/* ASSETS */]', JSON.stringify(['/', ...assets, '/fonts/instrument-sans.woff2']));
+    .replace('[/* ASSETS */]', JSON.stringify(['/', ...assets, '/fonts/instrument-sans.woff2', '/logo.png']));
   await writeFile(join(dist, 'sw.js'), sw);
 
   let raw = 0;

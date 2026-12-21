@@ -3,7 +3,7 @@ import { Zip, ZipPassThrough, strToU8 } from 'fflate';
 import { api } from './api.js';
 
 export async function backup() {
-  const name = `tree-app-${new Date().toISOString().slice(0, 10)}.zip`;
+  const name = `prairiescapes-backup-${new Date().toISOString().slice(0, 10)}.zip`;
   const handle = await window.showSaveFilePicker?.({ suggestedName: name });
   const records = await api.get('export');
   const output = await handle?.createWritable();
@@ -40,12 +40,16 @@ export async function backup() {
     }
     zip.end();
     await flush();
-    if (output) return await output.close();
+    if (output) {
+      await output.close();
+      return records;
+    }
     const a = document.createElement('a');
     a.download = name;
     a.href = URL.createObjectURL(new Blob(parts, { type: 'application/zip' }));
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    return records;
   } catch (err) {
     await output?.abort().catch(() => {});
     throw err;

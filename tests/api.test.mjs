@@ -1,9 +1,11 @@
-// End-to-end check of the server API against a running local server.
-// Run `npm run dev` (fresh local database), then `npm test`.
-// BASE=http://127.0.0.1:8787 by default. Uses owner "owner" / "testpass123".
+// End-to-end check of the server API. `npm test` runs it on a temporary copy of the app with
+// its own empty database, so it never writes to your local data.
+// To test a server that is already running, name it: BASE=http://127.0.0.1:8794 npm test
+// (it adds test records there). Uses owner "owner" / "testpass123".
 import assert from 'node:assert/strict';
+import { startApp } from './browser.mjs';
 
-const BASE = process.env.BASE || 'http://127.0.0.1:8787';
+const BASE = process.env.BASE || (await startApp()).base; // the copy is removed on exit
 const results = [];
 
 function client() {
@@ -22,6 +24,17 @@ function client() {
     try { data = await res.json(); } catch { /* empty */ }
     return { status: res.status, data };
   };
+}
+
+// Signs in with a password someone else set: picks an own one, then goes back to `password`
+// so the rest of the tests can keep using it.
+async function firstLogin(who, username, password) {
+  const r = await who('POST', 'login', { username, password });
+  if (r.data?.me?.mustChange) {
+    assert.equal((await who('POST', 'password', { password: `${password}-own` })).status, 200);
+    assert.equal((await who('POST', 'password', { current: `${password}-own`, password })).status, 200);
+  }
+  return r;
 }
 
 async function step(name, fn) {
@@ -117,7 +130,7 @@ await step('schedule the job for the crew member', async () => {
 });
 
 await step('crew signs in and sees no prices or invoices', async () => {
-  const login = await crew('POST', 'login', { username: crewName, password: 'crewpass123' });
+  const login = await firstLogin(crew, crewName, 'crewpass123');
   assert.equal(login.status, 200, JSON.stringify(login.data));
   const r = await crew('GET', 'sync?since=0');
   const job = r.data.data.jobs.find((j) => j.id === ids.job);
@@ -356,7 +369,7 @@ await step('Money Map keeps costs owner-only and imported payments out of crew d
   const save = (who, op) => who('POST', 'save', { ops: [op] });
   assert.equal((await save(owner, { t: 'users', new: true, password: login.password,
     set: { username: login.username, name: 'Office', role: 'supervisor' } })).status, 200);
-  assert.equal((await supervisor('POST', 'login', login)).status, 200);
+  assert.equal((await firstLogin(supervisor, login.username, login.password)).status, 200);
   const expense = { t: 'expenses', id: id('exp'), new: true, set: { category: 'Fuel', date: '2026-11-01', amount: 100 } };
   assert.equal((await save(owner, expense)).status, 200);
   assert.equal((await save(owner, { ...expense, new: false, set: { amount: 101 } })).status, 200);
@@ -415,8 +428,8 @@ await step('owner creates a crew lead and a supervisor', async () => {
     { t: 'jobs', id: ids2.job, new: true, set: { client_id: ids2.client, place_id: ids2.place, title: 'Prune oak', status: 'scheduled', date: '2030-02-01', items: [{ d: 'Prune', q: 1, p: 50000 }] } },
   ] });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.equal((await lead('POST', 'login', { username: leadName, password: 'leadpass123' })).status, 200);
-  assert.equal((await sup2('POST', 'login', { username: supName, password: 'suppass1234' })).status, 200);
+  assert.equal((await firstLogin(lead, leadName, 'leadpass123')).status, 200);
+  assert.equal((await firstLogin(sup2, supName, 'suppass1234')).status, 200);
 });
 
 await step('a crew lead sees every job but no prices or invoices', async () => {
@@ -469,7 +482,7 @@ await step('a supervisor resets a crew lead password, which clears the request',
   const r = await sup2('POST', 'password', { id: ids2.lead, password: 'newleadpass9' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal((await lead('GET', 'sync?since=0')).status, 401, 'old sessions end');
-  assert.equal((await lead('POST', 'login', { username: leadName, password: 'newleadpass9' })).status, 200);
+  assert.equal((await firstLogin(lead, leadName, 'newleadpass9')).status, 200);
   const left = (await sup2('GET', 'sync?since=0')).data.data.passwordRequests;
   assert.ok(!left.some((r) => r.user_id === ids2.lead));
 });
@@ -505,6 +518,216 @@ await step('invoice editor wording is saved for the office and hidden from field
   const field = (await lead('GET', 'sync?since=0')).data.data.settings;
   assert.equal(field.invoice_note, undefined);
   assert.equal(field.website, undefined);
+});
+
+await step('a repeated "new" (lost answer, then a retry) updates one record, for every kind', async () => {
+  const c = id('c');
+  const j = id('j');
+  const make = (name, title) => [
+    { t: 'clients', id: c, new: true, set: { name } },
+    { t: 'jobs', id: j, new: true, set: { client_id: c, title, status: 'request', items: [{ d: 'Work', q: 1, p: 1000 }], tax: 6 } },
+  ];
+  const first = await owner('POST', 'save', { ops: make('Repeat', 'One') });
+  const same = await owner('POST', 'save', { ops: make('Repeat', 'One') });
+  // Corrected before trying again: the app says what it sent the first time.
+  const sent = make('Repeat', 'One').map((op) => op.set);
+  const changed = await owner('POST', 'save', { ops: make('Repeat 2', 'Two').map((op, i) => ({ ...op, tried: [sent[i]] })) });
+  for (const r of [first, same, changed]) assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(same.data.rows.jobs[0].no, first.data.rows.jobs[0].no, 'the number stays');
+  assert.deepEqual([changed.data.rows.jobs[0].title, changed.data.rows.clients[0].name, changed.data.rows.jobs[0].total], ['Two', 'Repeat 2', 1060]);
+  const all = (await owner('GET', 'sync?since=0')).data.data;
+  assert.equal(all.jobs.filter((x) => x.client_id === c).length, 1);
+
+  const u = { t: 'users', id: id('u'), new: true, set: { username: id('rep'), name: 'Rep Eat', role: 'crew' }, password: 'repeatpass1' };
+  for (let i = 0; i < 2; i++) assert.equal((await owner('POST', 'save', { ops: [u] })).status, 200);
+  assert.equal((await client()('POST', 'login', { username: u.set.username, password: 'repeatpass1' })).status, 200);
+  assert.equal((await owner('POST', 'save', { ops: [{ ...u, id: id('u') }] })).status, 409, 'a different person still can\u2019t take the username');
+});
+
+await step('repeating a "new" gives nobody extra access', async () => {
+  const c = id('c');
+  const inv = id('i');
+  const price = id('pr');
+  const j = id('j');
+  await owner('POST', 'save', { ops: [
+    { t: 'clients', id: c, new: true, set: { name: 'Private' } },
+    { t: 'jobs', id: j, new: true, set: { client_id: c, title: 'Priced', status: 'scheduled', items: [{ d: 'Work', q: 1, p: 99900 }], tax: 0 } },
+    { t: 'invoices', id: inv, new: true, set: { client_id: c, issued: '2026-01-02', items: [{ d: 'Work', q: 1, p: 99900 }], tax: 0 } },
+    { t: 'prices', id: price, new: true, set: { name: 'Secret', unit: 'each', price: 777 } },
+  ] });
+  for (const who of [lead, crew]) {
+    for (const op of [{ t: 'invoices', id: inv }, { t: 'prices', id: price }, { t: 'jobs', id: j }, { t: 'invoices', id: inv, first: true }]) {
+      const r = await who('POST', 'save', { ops: [{ ...op, new: true, set: {} }] });
+      assert.ok([401, 403].includes(r.status), `${op.t}: ${r.status}`);
+      assert.equal(r.data.rows, undefined);
+    }
+  }
+  const mine = { client: id('c'), job: id('j') };
+  const ops = (title) => [
+    { t: 'clients', id: mine.client, new: true, set: { name: 'From the field' } },
+    { t: 'jobs', id: mine.job, new: true, set: { client_id: mine.client, title, status: 'request' } },
+  ];
+  assert.equal((await lead('POST', 'save', { ops: ops('Big maple') })).status, 200);
+  assert.equal((await lead('POST', 'save', { ops: ops('Big maple') })).status, 200, 'a crew lead can retry');
+  const later = await lead('POST', 'save', { ops: ops('Changed') });
+  assert.equal(later.status, 409);
+  assert.match(later.data.error, /already saved/);
+  assert.equal((await owner('GET', 'sync?since=0')).data.data.jobs.filter((x) => x.client_id === mine.client).length, 1);
+});
+
+await step('one "first" invoice per job, also when two arrive together; another on purpose is fine', async () => {
+  const c = id('c');
+  const j = id('j');
+  await owner('POST', 'save', { ops: [{ t: 'clients', id: c, new: true, set: { name: 'Once' } }, { t: 'jobs', id: j, new: true, set: { client_id: c, title: 'Once', status: 'done' } }] });
+  const make = (extra) => ({ ops: [{ t: 'invoices', id: id('i'), new: true, ...extra, set: { job_id: j, client_id: c, issued: '2026-01-02', items: [{ d: 'Work', q: 1, p: 1000 }], tax: 0 } }] });
+  const both = await Promise.all([owner('POST', 'save', make({ first: true })), sup2('POST', 'save', make({ first: true })), owner('POST', 'save', make({ first: true }))]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409, 409]);
+  const list = async () => (await owner('GET', 'sync?since=0')).data.data.invoices.filter((i) => i.job_id === j);
+  assert.equal((await list()).length, 1);
+  assert.equal((await owner('POST', 'save', make({}))).status, 200, 'a second one on purpose');
+  assert.equal((await list()).length, 2);
+  for (const i of await list()) await owner('POST', 'save', { ops: [{ t: 'invoices', id: i.id, set: { status: 'void' } }] });
+  assert.equal((await owner('POST', 'save', make({ first: true }))).status, 200, 'after voiding them all, a new first one');
+});
+
+await step('a paid invoice changes only with a reason, which is written down', async () => {
+  const c = id('c');
+  const i = id('i');
+  await owner('POST', 'save', { ops: [
+    { t: 'clients', id: c, new: true, set: { name: 'Paid' } },
+    { t: 'invoices', id: i, new: true, set: { client_id: c, issued: '2026-01-02', items: [{ d: 'Work', q: 1, p: 10000 }], tax: 6 } },
+  ] });
+  const put = (who, op) => who('POST', 'save', { ops: [{ t: 'invoices', id: i, ...op }] });
+  const row = async () => (await owner('GET', 'sync?since=0')).data.data.invoices.find((x) => x.id === i);
+  const lines = (p) => [{ d: 'Work', q: 1, p }];
+  assert.equal((await put(owner, { set: { items: lines(11000) } })).status, 200, 'unpaid: free to change');
+  assert.deepEqual((await row()).edits, []);
+  assert.equal((await put(owner, { set: { status: 'paid', paid: '2026-01-03', paid_how: 'Cash' } })).status, 200, 'marking paid needs no reason');
+  const paid = await row();
+  for (const [name, op] of Object.entries({
+    lines: { set: { items: lines(30000) } }, tax: { set: { tax: 0 } }, 'invoice date': { set: { issued: '2026-01-01' } }, 'due date': { set: { due: '2026-02-01' } }, note: { set: { notes: 'x' } },
+    'blank reason': { reason: '   ', set: { items: lines(30000) } },
+    'unpaid in the same save': { set: { status: 'unpaid', items: lines(30000) } },
+    'sent as new': { new: true, tried: [paid], set: { client_id: c, issued: '2026-01-02', items: lines(30000), tax: 6 } },
+    'writing the record itself': { set: { edits: [], items: lines(30000) } },
+  })) {
+    const r = await put(sup2, op);
+    assert.equal(r.status, 409, name);
+    assert.match(r.data.error, /paid/, name);
+  }
+  assert.deepEqual(await row(), paid, 'nothing changed');
+  assert.equal((await put(owner, { set: { items: lines(11000), tax: 6, issued: '2026-01-02', due: null, notes: '' } })).status, 200, 'saving it unchanged is fine');
+  assert.deepEqual((await row()).edits, []);
+  for (let n = 0; n < 2; n++) assert.equal((await put(sup2, { reason: ' Wrong price ', set: { items: lines(20000) } })).status, 200); // and a retry
+  let now = await row();
+  assert.equal(now.edits.length, 1, 'a retry is not written twice');
+  assert.deepEqual([now.edits[0].why, now.edits[0].what, now.edits[0].from, now.edits[0].to, now.total, now.status], ['Wrong price', ['items'], 11660, 21200, 21200, 'paid']);
+  assert.equal(now.edits[0].by, (await sup2('GET', 'me')).data.me.id, 'who really did it');
+  assert.equal((await put(owner, { reason: 'Added a note', set: { notes: 'Hello', edits: [] } })).status, 200);
+  now = await row();
+  assert.deepEqual(now.edits.map((e) => e.why), ['Wrong price', 'Added a note'], 'earlier reasons stay');
+  assert.equal((await lead('GET', 'sync?since=0')).data.data.invoices, undefined);
+});
+
+await step('a first password opens nothing until it is replaced', async () => {
+  const username = id('new');
+  await owner('POST', 'save', { ops: [
+    { t: 'settings', set: { start_password: 'testtreeco1' } },
+    { t: 'users', id: id('u'), new: true, set: { username, name: 'New Person', role: 'supervisor' }, password: 'testtreeco1' },
+  ] });
+  const me = client();
+  const r = await me('POST', 'login', { username, password: 'testtreeco1' });
+  assert.deepEqual([r.status, r.data.me.mustChange], [200, true]);
+  for (const [method, path, body] of [['GET', 'sync?since=0'], ['GET', 'export'], ['GET', 'photo/abc/f'], ['POST', 'save', { ops: [] }], ['POST', 'clock', { action: 'in' }], ['POST', 'import', { t: 'clients', rows: [] }]]) {
+    const no = await me(method, path, body);
+    assert.deepEqual([no.status, no.data?.mustChange], [403, true], path);
+  }
+  const someone = (await owner('GET', 'sync?since=0')).data.data.users.find((u) => u.role === 'crew');
+  assert.equal((await me('POST', 'password', { id: someone.id, password: 'another-pass-1' })).status, 403, 'not someone else’s either');
+  for (const bad of ['testtreeco1', 'short', 'TestTreeCo', 'Test Tree Co 2026', 'testtreeco99', `${username}1`]) assert.equal((await me('POST', 'password', { password: bad })).status, 400, bad);
+  assert.equal((await me('POST', 'password', { password: 'my own words 7' })).status, 200);
+  assert.equal((await me('GET', 'me')).data.me.mustChange, false);
+  assert.equal((await me('GET', 'sync?since=0')).status, 200);
+  assert.equal((await client()('POST', 'login', { username, password: 'testtreeco1' })).status, 401, 'the first password stops working');
+  assert.equal((await me('POST', 'password', { password: 'something else 8' })).status, 403, 'later changes need the current password');
+  const row = (await owner('GET', 'sync?since=0')).data.data.users.find((u) => u.username === username);
+  assert.equal(row.must_change, 0);
+  await owner('POST', 'password', { id: row.id, password: 'given again 9' });
+  assert.equal((await client()('POST', 'login', { username, password: 'given again 9' })).data.me.mustChange, true, 'also after a reset');
+});
+
+await step('a whole company can be set up once, and never on top of an existing one', async () => {
+  const body = { company: 'Second', name: 'Someone', username: id('own'), password: 'starting-1', temporary: true, team: [{ name: 'A', username: id('a'), role: 'owner' }], settings: { company: 'Taken over', start_password: 'starting-1' } };
+  assert.equal((await stranger('POST', 'setup', body)).status, 409);
+  const now = (await owner('GET', 'sync?since=0')).data.data;
+  assert.ok(!now.users.some((u) => u.username === body.team[0].username) && now.settings.company !== 'Taken over');
+});
+
+await step('supervisors create crew and crew leads, nobody higher', async () => {
+  const make = (role, extra = {}) => ({ ops: [{ t: 'users', id: id('u'), new: true, set: { username: id('by'), name: 'Made By Sup', ...(role ? { role } : {}) }, password: 'starting-1', ...extra }] });
+  for (const role of ['crew', 'lead']) assert.equal((await sup2('POST', 'save', make(role))).status, 200, role);
+  for (const role of ['supervisor', 'owner', undefined]) assert.equal((await sup2('POST', 'save', make(role))).status, 403, String(role));
+  for (const who of [lead, crew]) assert.ok([401, 403].includes((await who('POST', 'save', make('crew'))).status));
+  const op = make('crew').ops[0];
+  assert.equal((await sup2('POST', 'save', { ops: [op] })).status, 200);
+  assert.equal((await sup2('POST', 'save', { ops: [{ t: 'users', id: op.id, set: { role: 'owner' } }] })).status, 403, 'cannot raise them later');
+  assert.equal((await sup2('POST', 'save', { ops: [{ t: 'users', id: op.id, new: true, set: { ...op.set, role: 'lead', name: 'X' }, password: 'starting-1' }] })).status, 409, 'nor by sending "new" again');
+  assert.equal((await sup2('POST', 'save', { ops: [{ t: 'users', id: op.id, del: true }] })).status, 403);
+  assert.equal((await client()('POST', 'login', { username: op.set.username, password: 'starting-1' })).data.me.role, 'crew');
+});
+
+await step('the starting password is for the office only and stays out of backups', async () => {
+  assert.equal((await owner('GET', 'sync?since=0')).data.data.settings.start_password, 'testtreeco1');
+  assert.equal((await sup2('GET', 'sync?since=0')).data.data.settings.start_password, 'testtreeco1');
+  assert.equal((await lead('GET', 'sync?since=0')).data.data.settings.start_password, undefined);
+  assert.ok(!JSON.stringify((await owner('GET', 'export')).data).includes('testtreeco1'));
+  assert.equal((await owner('POST', 'save', { ops: [{ t: 'settings', set: { start_password: 'short' } }] })).status, 400);
+  assert.equal((await sup2('POST', 'save', { ops: [{ t: 'settings', set: { start_password: 'another-one-1' } }] })).status, 403);
+});
+
+await step('of many people changing the same thing at the same moment, one wins and the rest are told', async () => {
+  const c = `c${Date.now().toString(36)}race`;
+  assert.equal((await owner('POST', 'save', { ops: [{ t: 'clients', id: c, new: true, set: { name: 'Race', phone: '1' } }] })).status, 200);
+  const answers = await Promise.all(Array.from({ length: 12 }, (_, i) => owner('POST', 'save', { ops: [{ t: 'clients', id: c, set: { phone: `phone ${i}` }, was: { phone: '1' } }] })));
+  assert.deepEqual(answers.map((r) => r.status).sort(), [200, ...Array(11).fill(409)]);
+  const now = (await owner('GET', 'sync?since=0')).data.data.clients.find((x) => x.id === c).phone;
+  assert.equal(now, `phone ${answers.findIndex((r) => r.status === 200)}`, 'the one that was told “saved” is what’s there');
+  for (const r of answers.filter((x) => x.status === 409)) assert.equal(r.data.conflict?.fields[0].value, now);
+});
+
+await step('sending a new record again never undoes what someone else added to it', async () => {
+  const c = `c${Date.now().toString(36)}again`;
+  const j = `j${Date.now().toString(36)}again`;
+  const job = { client_id: c, title: 'Prune', status: 'request', notes: '' };
+  const send = (set, extra = {}) => owner('POST', 'save', { ops: [{ t: 'jobs', id: j, new: true, set, ...extra }] });
+  const row = async () => (await owner('GET', 'sync?since=0')).data.data.jobs.find((x) => x.id === j);
+  await owner('POST', 'save', { ops: [{ t: 'clients', id: c, new: true, set: { name: 'Again' } }] });
+  assert.equal((await send(job)).status, 200);
+  assert.equal((await send(job)).status, 200, 'the very same thing twice is fine');
+  assert.equal((await send({ ...job, title: 'Prune oak' }, { tried: [job] })).status, 200, 'their own correction after a lost answer');
+  assert.equal((await row()).title, 'Prune oak');
+  assert.equal((await sup2('POST', 'save', { ops: [{ t: 'jobs', id: j, set: { date: '2026-05-05', status: 'scheduled', notes: 'Gate 12' } }] })).status, 200);
+  const r = await send({ ...job, title: 'Prune oak' }, { tried: [job] });
+  assert.equal(r.status, 409);
+  assert.match(r.data.error, /already added/);
+  const now = await row();
+  assert.deepEqual([now.date, now.status, now.notes], ['2026-05-05', 'scheduled', 'Gate 12']);
+});
+
+await step('an invoice marked paid at the same moment as an edit ends up paid, with the total its editor was told', async () => {
+  for (let i = 0; i < 8; i++) {
+    const c = `c${Date.now().toString(36)}pay${i}`;
+    const inv = `i${Date.now().toString(36)}pay${i}`;
+    await owner('POST', 'save', { ops: [{ t: 'clients', id: c, new: true, set: { name: 'Race' } }, { t: 'invoices', id: inv, new: true, set: { client_id: c, issued: '2026-05-01', items: [{ d: 'Oak', q: 1, p: 10000 }], tax: 0 } }] });
+    const [pay, edit] = await Promise.all([
+      owner('POST', 'save', { ops: [{ t: 'invoices', id: inv, set: { status: 'paid', paid: '2026-05-02', paid_how: 'Check' } }] }),
+      owner('POST', 'save', { ops: [{ t: 'invoices', id: inv, set: { items: [{ d: 'Oak', q: 1, p: 5000 }] } }] }),
+    ]);
+    assert.equal(pay.status, 200);
+    assert.ok([200, 409].includes(edit.status));
+    const row = (await owner('GET', 'sync?since=0')).data.data.invoices.find((x) => x.id === inv);
+    assert.deepEqual([row.status, row.total], ['paid', edit.status === 200 ? 5000 : 10000]);
+  }
 });
 
 for (const [s, name, msg] of results) console.log(`${s === 'ok' ? '✓' : '✗'} ${name}${msg ? ` — ${msg}` : ''}`);

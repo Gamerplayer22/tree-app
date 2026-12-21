@@ -40,6 +40,17 @@ export function passwordProblem(password) {
   return '';
 }
 
+// A password someone picks for themselves: also not the one they were given, and not the
+// company's name, their username or the starting password (with or without numbers added).
+export function ownPasswordProblem(password, easy = []) {
+  const problem = passwordProblem(password);
+  if (problem) return problem;
+  const plain = (v) => String(v || '').toLowerCase().replace(/\b(llc|inc|co|company)\b/g, '').replace(/[^a-z0-9]/g, '').replace(/^\d+|\d+$/g, '');
+  const mine = plain(password);
+  if (easy.some((v) => plain(v) && plain(v) === mine)) return 'That’s too easy to guess. Pick something only you would know.';
+  return '';
+}
+
 async function sha256(text) {
   const digest = await crypto.subtle.digest('SHA-256', enc.encode(text));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');

@@ -46,6 +46,9 @@ function patchChildren(a, b) {
       if (na.nodeValue !== nb.nodeValue) na.nodeValue = nb.nodeValue;
       continue;
     }
+    // Kept elements belong to the code that filled them (maps, notices): leave them alone,
+    // attributes too, or a map would lose its keyboard focus and touch handling on a redraw.
+    if (na.hasAttribute('data-keep')) continue;
     // Form fields: only overwrite what the person typed or picked when the screen's own
     // value for that field changed (for example after a save), never just because it re-drew.
     const tag = na.nodeName;
@@ -53,7 +56,6 @@ function patchChildren(a, b) {
       : tag === 'TEXTAREA' ? na.defaultValue
         : tag === 'SELECT' ? na.querySelector('option[selected]')?.value : null;
     patchAttrs(na, nb);
-    if (na.hasAttribute('data-keep')) continue;
     if (tag === 'TEXTAREA') {
       if (before !== nb.value) {
         na.defaultValue = nb.value;
@@ -89,6 +91,8 @@ dlg.className = 'sheet';
 dlg.setAttribute('aria-labelledby', 'sheet-title');
 let sheet = null;
 let opener = null;
+let steppingBack = null;
+let lastFocus = null; // the control last focused in the sheet
 
 export const currentSheet = () => sheet;
 export const inSheet = (el) => dlg.contains(el);
@@ -102,6 +106,8 @@ export function openSheet(next) {
   next.update = paintSheet;
   dlg.innerHTML = '';
   paintSheet();
+  // Kept when a sheet is reopened, so its earlier changes still count.
+  if (next.track) next.clean ??= snap(next.track());
   if (!dlg.open) dlg.showModal();
   if (!replacing) history.pushState({ sheet: 1 }, '');
   dlg.scrollTop = 0;
@@ -111,8 +117,17 @@ export function openSheet(next) {
   (first || dlg.querySelector('.sheet-head h2')).focus({ preventScroll: true });
 }
 
+// Move keyboard focus to a control in the sheet, or to its title when there's none to go to.
+export const focusIn = (selector) => {
+  (dlg.querySelector(selector) || dlg.querySelector('.sheet-head h2'))?.focus({ preventScroll: true });
+};
+const controlKey = (el) => [el.dataset.act, el.name, el.id].join('|');
+
 function paintSheet() {
   if (!sheet) return;
+  // The control in use (a button that is saving is disabled, which drops its focus).
+  const at = dlg.contains(document.activeElement) ? document.activeElement : lastFocus?.disabled ? lastFocus : null;
+  const key = at && controlKey(at);
   const foot = sheet.foot ? String(sheet.foot()).trim() : '';
   dlg.classList.toggle('wide', Boolean(typeof sheet.wide === 'function' ? sheet.wide() : sheet.wide));
   morph(dlg, html`<div class="sheet-in">
@@ -124,6 +139,9 @@ function paintSheet() {
     <div class="sheet-notices" role="status" aria-live="polite" data-key="notices" data-keep></div>
     ${foot ? html`<footer class="sheet-foot">${raw(foot)}</footer>` : ''}
   </div>`);
+  // If that control is gone, or its element now is a different button, go to the title:
+  // otherwise the keyboard is left nowhere, or on Delete where Cancel used to be.
+  if (at && (!at.isConnected || controlKey(at) !== key)) focusIn('#sheet-title');
 }
 
 // Back to the top of the open sheet (after switching between viewing and editing).
@@ -138,33 +156,124 @@ export function closeSheet(fromHistory = false) {
   sheet = null;
   was.onClose?.();
   dlg.close();
-  if (!fromHistory && history.state?.sheet) history.back();
+  if (!fromHistory && history.state?.sheet) {
+    // The step back happens a moment later; go() waits for it, or it would undo the move.
+    steppingBack = new Promise((done) => {
+      window.addEventListener('popstate', done, { once: true });
+      setTimeout(done, 500);
+    }).then(() => { steppingBack = null; });
+    history.back();
+  }
   if (opener?.isConnected) opener.focus({ preventScroll: true });
   opener = null;
 }
 
+// ---- unsaved changes ----
+// A sheet with something to lose says so in one of two ways:
+//   track()  returns its draft; it's compared with how the draft looked when the sheet opened.
+//   dirty()  answers directly, for sheets that switch between viewing and editing.
+// Comparing the draft (not listening for typing) also catches chips and buttons, and going
+// back to the original value counts as unchanged. Sheets with neither close freely.
+export const snap = (v) => JSON.stringify(v, (k, x) => (typeof x === 'number' ? String(x) : x)) ?? '';
+const isDirty = () => Boolean(sheet && (sheet.dirty ? sheet.dirty() : sheet.track && snap(sheet.track()) !== sheet.clean));
+
+let asking = false;
+// True when it's fine to throw away what's typed: nothing changed, or the person said so.
+export async function confirmDiscard(dirty = isDirty()) {
+  if (!dirty) return true;
+  if (asking) return false;
+  asking = true;
+  try {
+    return await confirmBox('Discard your changes?', {
+      yes: 'Discard', no: 'Keep editing', danger: true,
+      detail: 'What you changed here hasn’t been saved.',
+    });
+  } finally {
+    asking = false;
+  }
+}
+
+// A person closing the sheet by its X, Cancel, Escape, a click outside or the Back button
+// (the app closing it after a save calls closeSheet directly). `back` reopens the sheet
+// this one was opened from, so adding a client from a half-written job returns to that job.
+export async function requestClose(fromHistory = false) {
+  if (!sheet) return;
+  const { back, busy: saving } = sheet;
+  const ask = !saving && isDirty();
+  // Back already removed the sheet's history entry; put it back if the dialog stays open.
+  if (fromHistory && (saving || ask || back)) history.pushState({ sheet: 1 }, '');
+  if (saving || (ask && !(await confirmDiscard(true)))) return;
+  if (back) back();
+  else closeSheet(fromHistory && !ask);
+}
+
+// Escape is handled as a key, not only through the dialog's own 'cancel' event: browsers let
+// a page refuse 'cancel' once per click or keystroke, then close the dialog regardless.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.isComposing) return;
+  const top = [...document.querySelectorAll('dialog[open]')].at(-1);
+  if (top === dlg && sheet) {
+    e.preventDefault();
+    requestClose();
+  } else if (top?.matches('.confirm')) {
+    e.preventDefault();
+    top.close(); // same as its "no" button
+  }
+});
 dlg.addEventListener('cancel', (e) => {
   e.preventDefault();
-  if (!sheet?.busy) closeSheet();
+  requestClose();
+});
+// The browser closed the dialog by itself anyway (Android's Back gesture can). The form is
+// still there, so show it again and close it the normal way, which asks first if needed.
+dlg.addEventListener('focusin', (e) => { lastFocus = e.target; });
+dlg.addEventListener('close', () => {
+  if (!sheet || dlg.open) return;
+  const focus = lastFocus;
+  dlg.showModal();
+  if (focus?.isConnected) focus.focus({ preventScroll: true });
+  requestClose();
 });
 dlg.addEventListener('mousedown', (e) => {
-  if (e.target === dlg && !sheet?.busy) closeSheet();
+  if (e.target === dlg) requestClose();
 });
 window.addEventListener('popstate', () => {
-  if (sheet) closeSheet(true);
+  if (sheet) requestClose(true);
+});
+// A link inside a changed sheet (to a client, the schedule…) asks before leaving too.
+dlg.addEventListener('click', async (e) => {
+  const a = e.target.closest('a[href^="#/"]');
+  if (!a || a.dataset.act || !isDirty()) return;
+  e.preventDefault();
+  await go(a.getAttribute('href'));
+});
+// Reloading or closing the tab with a changed sheet open asks the browser to warn.
+window.addEventListener('beforeunload', (e) => {
+  if (isDirty()) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
 });
 
 // ---- confirm box ----
+// Enter presses the focused button: "yes" for ordinary questions, "no" when "yes" would
+// delete or throw something away (danger).
+// Said when deleting something. True for everyone who may delete: only the owner can undo it.
+export const COMES_BACK = 'The owner can bring it back in Settings, Import and backup.';
+
 export function confirmBox(message, { yes = 'Yes', no = 'Cancel', danger = false, detail = '' } = {}) {
   return new Promise((resolve) => {
     const box = document.createElement('dialog');
     box.className = 'confirm';
+    box.setAttribute('role', 'alertdialog');
+    box.setAttribute('aria-labelledby', 'confirm-q');
+    if (detail) box.setAttribute('aria-describedby', 'confirm-detail');
     box.innerHTML = String(html`<form method="dialog">
-      <p class="confirm-q">${message}</p>
-      ${detail ? html`<p class="muted">${detail}</p>` : ''}
+      <p class="confirm-q" id="confirm-q">${message}</p>
+      ${detail ? html`<p class="muted" id="confirm-detail">${detail}</p>` : ''}
       <div class="row-end">
-        <button class="btn" value="no">${no}</button>
-        <button class="btn ${danger ? 'danger-fill' : 'primary'}" value="yes" autofocus>${yes}</button>
+        <button class="btn" value="no"${raw(danger ? ' autofocus' : '')}>${no}</button>
+        <button class="btn ${danger ? 'danger-fill' : 'primary'}" value="yes"${raw(danger ? '' : ' autofocus')}>${yes}</button>
       </div>
     </form>`);
     document.body.append(box);
@@ -172,6 +281,43 @@ export function confirmBox(message, { yes = 'Yes', no = 'Cancel', danger = false
       resolve(box.returnValue === 'yes');
       box.remove();
     });
+    box.showModal();
+  });
+}
+
+// A question that needs a written reason. Gives the reason, or '' when they decide against it.
+export function askWhy(message, { yes = 'Continue', no = 'Cancel', detail = '', label = 'Why?', placeholder = '' } = {}) {
+  return new Promise((resolve) => {
+    const box = document.createElement('dialog');
+    box.className = 'confirm';
+    box.setAttribute('role', 'alertdialog');
+    box.setAttribute('aria-labelledby', 'confirm-q');
+    if (detail) box.setAttribute('aria-describedby', 'confirm-detail');
+    box.innerHTML = String(html`<form novalidate>
+      <p class="confirm-q" id="confirm-q">${message}</p>
+      ${detail ? html`<p class="muted" id="confirm-detail">${detail}</p>` : ''}
+      <label class="field"><span>${label}</span><textarea name="why" rows="3" maxlength="500" required aria-describedby="why-error" placeholder="${placeholder}" autofocus></textarea></label>
+      <p class="form-error" id="why-error" role="alert"></p>
+      <div class="row-end">
+        <button class="btn" type="button">${no}</button>
+        <button class="btn danger-fill" type="submit">${yes}</button>
+      </div>
+    </form>`);
+    let why = '';
+    const field = box.querySelector('textarea');
+    box.querySelector('button[type=button]').addEventListener('click', () => box.close());
+    box.querySelector('form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      why = field.value.trim();
+      if (why) return box.close();
+      box.querySelector('.form-error').textContent = 'Write a short reason first.';
+      field.focus();
+    });
+    box.addEventListener('close', () => {
+      resolve(why);
+      box.remove();
+    });
+    document.body.append(box);
     box.showModal();
   });
 }
@@ -206,6 +352,8 @@ export async function busy(button, task) {
   } finally {
     if (button) button.disabled = false;
     if (sheet) sheet.busy = false;
+    // Disabling the button dropped its focus; give it back (after a failed save, say).
+    if (button?.isConnected && document.activeElement === document.body) button.focus({ preventScroll: true });
   }
 }
 
@@ -254,7 +402,9 @@ export const ic = (name, size) => raw(icon(name, size));
 export const roleName = (r) => ({ owner: 'Owner', supervisor: 'Supervisor', lead: 'Crew lead', crew: 'Crew' })[r] || r;
 
 // Go to a screen (closing any open sheet). Same address again re-opens it.
-export function go(hash) {
+export async function go(hash) {
+  if (isDirty() && !(await confirmDiscard())) return;
+  if (steppingBack) await steppingBack;
   closeSheet(true);
   if (location.hash === hash || (hash === '#/' && !location.hash)) window.dispatchEvent(new HashChangeEvent('hashchange'));
   else location.hash = hash;

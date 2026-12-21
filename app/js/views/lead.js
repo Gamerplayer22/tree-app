@@ -23,7 +23,8 @@ function usualTown() {
 
 export function newLead() {
   const town = usualTown();
-  const s = { title: () => 'New lead' };
+  const newIds = { client: uid(), place: uid(), job: uid() }; // kept between tries, so a retry can't add them twice
+  const s = { title: () => 'New lead', track: () => Object.fromEntries(new FormData(document.getElementById('lead-form'))) };
   s.render = () => html`<form class="form lead-form" id="lead-form" data-form="lead" novalidate>
     <p class="muted">Someone wants work done. Save who they are and what they need; the office writes the estimate.</p>
     <label class="field"><span>Name</span><input name="name" autocomplete="off" required maxlength="200" placeholder="Jane Smith"></label>
@@ -70,7 +71,7 @@ export function newLead() {
         return;
       }
       const ops = [];
-      const clientId = known?.id || uid();
+      const clientId = known?.id || newIds.client;
       if (!known) ops.push({ t: 'clients', id: clientId, new: true, set: { name, phone } });
       let placeId = '';
       const address = String(f.address || '').trim();
@@ -80,7 +81,7 @@ export function newLead() {
           ['address', 'city', 'state'].every(k => fold(p[k]).trim() === fold(set[k]).trim()));
         if (existing) placeId = existing.id;
         else {
-          placeId = uid();
+          placeId = newIds.place;
           const hit = await geocode(set);
           ops.push({ t: 'places', id: placeId, new: true, set: hit ? { ...set, ...hit } : set });
         }
@@ -89,7 +90,7 @@ export function newLead() {
       if (placeId) job.place_id = placeId;
       if (f.service) job.service_id = f.service;
       if (what.length > 200) job.notes = what;
-      ops.push({ t: 'jobs', id: uid(), new: true, set: job });
+      ops.push({ t: 'jobs', id: newIds.job, new: true, set: job });
       await save(ops);
       closeSheet();
       toast(known ? `Lead added to ${known.name}.` : 'Lead saved. The office will write the estimate.');

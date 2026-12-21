@@ -6,10 +6,14 @@
   "scripts": {
     "dev": "node scripts/build.mjs --watch --serve",
     "build": "node scripts/build.mjs",
+    "prairiescapes": "node scripts/prairiescapes.mjs",
+    "accounts": "node scripts/accounts.mjs",
+    "owner-password": "node scripts/owner-password.mjs",
     "db:local": "wrangler d1 migrations apply DB --local",
     "db:remote": "wrangler d1 migrations apply DB --remote",
     "deploy": "node scripts/build.mjs && wrangler deploy",
-    "test": "node --test tests/money-map.test.mjs tests/workflow.test.mjs && node tests/api.test.mjs"
+    "test": "node --test tests/money-map.test.mjs tests/workflow.test.mjs tests/setup.test.mjs tests/moment.test.mjs tests/recover.test.mjs && node tests/api.test.mjs",
+    "test:ui": "node --test tests/ui.test.mjs tests/flow.test.mjs tests/recover.ui.test.mjs tests/shared.ui.test.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.27.3",

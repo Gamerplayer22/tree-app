@@ -6,8 +6,9 @@ import { api, whenSignedOut } from './api.js';
 import {
   db, state, sync, onChange, changed, isOffice, openTime, clock,
 } from './store.js';
-import { morph, openSheet, closeSheet, currentSheet, inSheet, toast, fail, busy, avatar, roleName, go } from './ui.js';
-import { showLogin } from './views/login.js';
+import { morph, openSheet, closeSheet, requestClose, currentSheet, inSheet, toast, fail, busy, avatar, roleName, go } from './ui.js';
+import { showLogin, showFirstPassword } from './views/login.js';
+import { APP_NAME } from './brand.js';
 import home from './views/home.js';
 import clients from './views/clients.js';
 import { openJob, newJob } from './views/job.js';
@@ -56,6 +57,7 @@ async function boot() {
 }
 
 async function enter(me) {
+  if (me.mustChange) return showFirstPassword(root, me, () => enter({ ...me, mustChange: false }), signedOut);
   state.me = me;
   if (!started) {
     started = true;
@@ -115,7 +117,7 @@ function shell() {
   root.innerHTML = String(html`<div class="shell">
     <header class="toolbar">
       <div class="toolbar-in">
-        <a class="brand" href="#/"><span class="brand-mark">${raw(icon('tree', 30))}</span><span id="brand"></span></a>
+        <a class="brand" href="#/"><span class="brand-plate"><img src="/logo.png" alt="" width="938" height="294"></span><span id="brand" class="sr"></span></a>
         <nav aria-label="Main">${navLinks('nav-link')}</nav>
         <div class="account" id="account"></div>
       </div>
@@ -153,8 +155,8 @@ function paintTop() {
 function paint() {
   if (!current.view) return;
   const brand = document.getElementById('brand');
-  if (brand) brand.textContent = state.settings.company || 'Tree App';
-  document.title = `${current.view.title(current.p)} · ${state.settings.company || 'Tree App'}`;
+  if (brand) brand.textContent = state.settings.company || APP_NAME;
+  document.title = `${current.view.title(current.p)} · ${state.settings.company || APP_NAME}`;
   const el = document.getElementById('view');
   if (!state.ready) {
     paintTop();
@@ -224,7 +226,7 @@ async function route() {
 // ---- clicks, typing and forms, for every screen and sheet ----
 const GLOBAL = {
   retry: () => location.reload(),
-  'close-sheet': () => closeSheet(),
+  'close-sheet': () => requestClose(),
   job: (el) => openJob(el.dataset.id),
   'job-note': (el) => openJob(el.dataset.id, true),
   'new-job': (el) => newJob({ client_id: el.dataset.client || '', place_id: el.dataset.place || '', date: el.dataset.date || '', service_id: el.dataset.service || '' }),

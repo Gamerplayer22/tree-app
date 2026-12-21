@@ -1,7 +1,8 @@
 // Tree App Money Map charts, using Tree App dialogs, permissions and live records.
+import { changes, saveEdits } from '../edits.js';
 import { html, esc, money2 as money, today, uid, toCents, centsInput } from '../util.js';
 import { db, state, save, isOwner, isOffice } from '../store.js';
-import { openSheet, closeSheet, busy, toast, confirmBox } from '../ui.js';
+import { openSheet, closeSheet, busy, toast, confirmBox, COMES_BACK } from '../ui.js';
 import { icon as glyph } from '../icons.js';
 import { moneyBook, moneyActivity, moneyRange, periods, sumRows } from '../moneyBook.js';
 import { openJob } from './job.js';
@@ -229,9 +230,12 @@ export function expenseSheet(id) {
   if (!isOwner()) return;
   const row = id ? db.expenses.get(id) : null;
   if (id && !row) return toast('Expense no longer available.');
+  const newId = uid(); // kept between tries
   const d = { date: row?.date || today(), vendor: row?.vendor || '', category: row?.category || '', amount: centsInput(row?.amount), notes: row?.notes || '' };
+  const opened = { ...d }; // to send only what gets changed
   openSheet({
     title: () => row ? 'Edit expense' : 'Add expense',
+    track: () => d,
     render: () => html`<form id="expense" data-form="expense" class="form">
       <div class="grid2">
         <label class="field"><span>Date</span><input required type="date" name="date" data-in="field" max="${today()}" value="${d.date}"></label>
@@ -249,12 +253,15 @@ export function expenseSheet(id) {
       const set = Object.fromEntries(new FormData(form));
       set.amount = toCents(set.amount);
       if (!set.category.trim() || !set.amount) return toast('Add a category and a nonzero amount.');
-      await save({ t: 'expenses', id: id || uid(), new: !row, set });
+      if (row) {
+        const edit = changes({ ...opened, amount: toCents(opened.amount) }, set, row);
+        if (Object.keys(edit.set).length && !await saveEdits({ t: 'expenses', id, ...edit })) return;
+      } else await save({ t: 'expenses', id: newId, new: true, set });
       closeSheet();
       toast('Expense saved.');
     }) },
     on: { 'remove-expense': async el => {
-      if (await confirmBox('Delete this expense?', { yes: 'Delete', danger: true })) await busy(el, async () => {
+      if (await confirmBox('Delete this expense?', { yes: 'Delete', danger: true, detail: COMES_BACK })) await busy(el, async () => {
         await save({ t: 'expenses', id, del: true });
         closeSheet();
       });
@@ -307,7 +314,7 @@ function mountMoneyMap(host, book, options) {
       <p>Open invoices include tax and deposit requests. Overdue starts the day after the due date. Due within 7 days includes today. The bands show each share of the open balance. Completed jobs stay separate until billed.</p>
       <p>Billed revenue uses the issue date of service and progress invoices, before sales tax. Deposit requests, drafts and voids are excluded. Billed revenue can differ from earned revenue.</p>
       <p>Collected uses the payment date, including tax and deposits received, less refunds. Applying an earlier deposit or writing off a balance adds no cash. Payments can relate to older invoices.</p>
-      ${costs ? '<p>Net cash flow subtracts logged expenses and payment fees from collections. It covers only recorded costs in Tree App. Bank balances, unpaid vendor bills and unrecorded costs are outside this view.</p>' : ''}
+      ${costs ? '<p>Net cash flow subtracts logged expenses and payment fees from collections. It covers only recorded costs in this app. Bank balances, unpaid vendor bills and unrecorded costs are outside this view.</p>' : ''}
       <p>Payments without a date reduce the open balance but are excluded from period totals. Older imports may lack payment history. Review your backup before reimporting.</p>
       <p id="mm-compare"></p>
     </details>`;

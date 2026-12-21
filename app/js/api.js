@@ -1,8 +1,9 @@
 // Talks to the server. Every error comes back as a plain sentence for the screen.
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, data = null) {
     super(message);
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -26,7 +27,8 @@ async function call(method, path, body) {
   try { data = await res.json(); } catch { /* not JSON */ }
   if (!res.ok) {
     if (res.status === 401 && path !== 'login' && path !== 'password' && path !== 'logout') onSignedOut();
-    throw new ApiError(data?.error || `The server had a problem (${res.status}). Try again.`, res.status);
+    if (data?.mustChange) location.reload(); // the first-password screen shows on the next start
+    throw new ApiError(data?.error || `The server had a problem (${res.status}). Try again.`, res.status, data);
   }
   return data;
 }

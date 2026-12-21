@@ -97,8 +97,23 @@ export function resync() {
   return sync();
 }
 
+// Saves whose answer never came: they may have worked. Sent along with the next try, so the
+// server can tell this person's own earlier version from a change someone else made.
+const unsure = new Map();
+const keyOf = (op) => `${op.t}/${op.id}`;
+
 export async function save(ops) {
-  const res = await api.post('save', { ops: Array.isArray(ops) ? ops : [ops] });
+  const list = Array.isArray(ops) ? ops : [ops];
+  let res;
+  try {
+    res = await api.post('save', { ops: list.map((op) => (unsure.has(keyOf(op)) ? { ...op, tried: unsure.get(keyOf(op)) } : op)) });
+  } catch (err) {
+    if (!err.status || err.status >= 500) {
+      for (const op of list) if (op.id && op.set) unsure.set(keyOf(op), [...(unsure.get(keyOf(op)) || []), structuredClone(op.set)].slice(-5));
+    }
+    throw err;
+  }
+  for (const op of list) unsure.delete(keyOf(op));
   apply(res.rows);
   changed();
   sync();
@@ -168,6 +183,11 @@ export const photosOfClient = (clientId) => cached(`photosClient:${clientId}`, (
   .sort((a, b) => (a.owner === 'clients' ? 0 : 1) - (b.owner === 'clients' ? 0 : 1) || b.created - a.created));
 export const firstPlace = (clientId) => placesOf(clientId)[0] || null;
 export const placeOfJob = (job) => (job.place_id && db.places.get(job.place_id)) || firstPlace(job.client_id);
+// The shop: the company's address, where everyone meets and jobs start.
+export const shop = () => {
+  const { address, shop_lat: lat, shop_lng: lng } = state.settings;
+  return address ? { address, lat: lat ?? null, lng: lng ?? null } : null;
+};
 export const clientName = (id) => db.clients.get(id)?.name || 'Unknown client';
 export const userName = (id) => db.users.get(id)?.name || 'Former teammate';
 export const openTime = (userId = state.me?.id) => cached(`open:${userId}`, () => [...db.times.values()].find((t) => t.user_id === userId && !t.end) || null);

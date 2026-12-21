@@ -1,19 +1,21 @@
+import { changes, saveEdits, update } from '../edits.js';
 import { repeatVisits, firstOverlap, overlapMessage } from '../visits.js';
 import { finalInvoice } from '../balances.js';
 // One job, from request to estimate, schedule, work, done and invoice.
 // Opens as a dialog from anywhere (Home, a client, the map, the schedule).
 import {
   docNo,
-  html, raw, uid, today, addDays, relDay, fmtTime, fmtDay, money, totals, toCents, centsInput,
+  html, raw, uid, today, addDays, relDay, fmtTime, fmtDay, money, totals, toCents, centsInput, toQty,
   placeLine, mapsLink, phoneLink, clientSearch,
 } from '../util.js';
 import {
   db, state, save, isOffice, services, team, crews, clients, placesOf, invoicesOfJob, placeOfJob, userName, clientName, isMine, photosOf,
  canWork,
 } from '../store.js';
-import { openSheet, closeSheet, busy, toast, confirmBox, jobLabel, svcDot, people, avatar, ic, empty, sheetTop } from '../ui.js';
+import { openSheet, closeSheet, busy, toast, confirmBox, COMES_BACK, jobLabel, svcDot, people, avatar, ic, empty, sheetTop, snap, confirmDiscard, requestClose, focusIn } from '../ui.js';
 import { photoGrid } from '../photos.js';
 import { pricePicker, priceItem } from './prices.js';
+import { taxChoice } from './tax.js';
 
 const STEPS = [
   ['request', 'Lead'],
@@ -82,12 +84,21 @@ function jobSheet(id, prefill = {}) {
     clientQ: '',
     repeat: { every: 0, times: 6 },
     noteDraft: null,
+    // Ids for what this form adds: kept between tries, so a retry can't add it twice.
+    newId: uid(),
+    visitIds: [],
     pick: { open: false, id: '', q: '' },
   };
   // Viewing a job uses the big window (two columns); editing uses a narrower one.
   s.wide = () => !s.editing;
   const job = () => (s.id ? db.jobs.get(s.id) : null);
 
+  // What an edit can change, compared with how it looked when editing started.
+  const edits = () => snap([s.draft, s.clientQ, s.repeat, s.pick.open ? s.pick.q : '']);
+  const editDirty = () => s.editing && edits() !== s.start;
+  const noteDirty = () => s.noteDraft != null && s.noteDraft !== (job()?.notes || '');
+  s.start = edits();
+  s.dirty = () => editDirty() || noteDirty();
   s.title = () => {
     if (s.editing) return s.id ? 'Edit job' : 'New job';
     const j = job();
@@ -120,7 +131,7 @@ function jobSheet(id, prefill = {}) {
     s.update();
   };
   const persist = async (el, patch, message) => busy(el, async () => {
-    await save({ t: 'jobs', id: s.id, set: patch });
+    if (!await update('jobs', s.id, patch)) return false;
     if (message) toast(message);
     return true;
   });
@@ -129,6 +140,7 @@ function jobSheet(id, prefill = {}) {
     'edit-job': (el) => {
       s.draft = draftFrom(job());
       s.base = draftFrom(job());
+      s.start = edits();
       s.editing = true;
       s.focus = el.dataset.focus || '';
       s.update();
@@ -139,12 +151,15 @@ function jobSheet(id, prefill = {}) {
         (target?.matches('input, textarea, select') ? target : target?.querySelector('input, button'))?.focus({ preventScroll: true });
       });
     },
-    'cancel-edit': () => {
-      if (!s.id) return closeSheet();
+    'cancel-edit': async () => {
+      if (!s.id) return requestClose();
+      if (!(await confirmDiscard(editDirty()))) return;
       s.editing = false;
       s.repeat = { every: 0, times: 6 };
+      s.pick = { open: false, id: '', q: '' };
       s.update();
       sheetTop();
+      focusIn('[data-act=edit-job]:not([data-focus])');
     },
     'pick-client': (el) => {
       set({ client_id: el.dataset.id, place_id: el.dataset.place || '' });
@@ -153,16 +168,16 @@ function jobSheet(id, prefill = {}) {
     'change-client': () => set({ client_id: '', place_id: '' }),
     'new-client': async () => {
       const { clientSheet } = await import('./clients.js');
-      const keep = s.draft;
-      const name = s.clientQ;
-      openSheet(clientSheet(null, {
-        name,
+      const next = clientSheet(null, {
+        name: s.clientQ,
         onSaved: (clientId) => {
-          const next = jobSheet(null, {});
-          next.draft = { ...keep, client_id: clientId, place_id: placesOf(clientId)[0]?.id || '' };
-          openSheet(next);
+          Object.assign(s.draft, { client_id: clientId, place_id: placesOf(clientId)[0]?.id || '' });
+          s.clientQ = '';
+          openSheet(s);
         },
-      }));
+      });
+      next.back = () => openSheet(s);
+      openSheet(next);
     },
     'pick-service': (el) => set({ service_id: s.draft.service_id === el.dataset.id ? '' : el.dataset.id }),
     'toggle-person': (el) => {
@@ -192,6 +207,7 @@ function jobSheet(id, prefill = {}) {
     'price-close': () => {
       s.pick.open = false;
       s.update();
+      focusIn('[data-act=price-open]');
     },
     'price-add': (el) => {
       const p = db.prices.get(el.dataset.id);
@@ -201,17 +217,22 @@ function jobSheet(id, prefill = {}) {
       s.draft.items = [...items, priceItem(p, s.pick.q)];
       s.pick = { open: false, id: '', q: '' };
       s.update();
+      focusIn('[data-act=price-open]');
     },
     'remove-item': (el) => {
-      s.draft.items.splice(Number(el.dataset.i), 1);
+      const i = Number(el.dataset.i);
+      s.draft.items.splice(i, 1);
       s.update();
+      const left = s.draft.items.length;
+      focusIn(left ? `[data-act=remove-item][data-i="${Math.min(i, left - 1)}"]` : '[data-act=add-item]');
     },
+    'tax-pick': (el) => set({ tax: Number(el.dataset.v) }),
     'quick-date': (el) => set({ date: el.dataset.date }),
     'save-job': (el) => busy(el, () => saveDraft(s)),
     'delete-job': async (el) => {
       const j = job();
       if (invoicesOfJob(j.id).length) return toast('This job has an invoice. Delete the invoice first.', { kind: 'bad' });
-      if (!(await confirmBox('Delete this job?', { yes: 'Delete', danger: true, detail: 'This can’t be undone.' }))) return;
+      if (!(await confirmBox('Delete this job?', { yes: 'Delete', danger: true, detail: COMES_BACK }))) return;
       await busy(el, async () => {
         await save({ t: 'jobs', id: j.id, del: true });
         closeSheet();
@@ -235,34 +256,41 @@ function jobSheet(id, prefill = {}) {
       }
     },
     decline: async (el) => {
-      if (await confirmBox('Mark this job as canceled?', { yes: 'Cancel job', danger: true })) await persist(el, { status: 'canceled' }, 'Job canceled.');
+      if (await confirmBox('Mark this job as canceled?', { yes: 'Cancel job', no: 'Keep job', danger: true })) await persist(el, { status: 'canceled' }, 'Job canceled.');
     },
     reopen: (el) => persist(el, { status: 'request' }, 'Job reopened.'),
     start: (el) => persist(el, { status: 'in_progress' }, 'Job started.'),
     finish: (el) => persist(el, { status: 'done', done: today() }, 'Marked done.'),
     'not-done': (el) => persist(el, { status: 'in_progress', done: null }),
     'create-invoice': async (el) => {
+      if (!(await confirmDiscard())) return;
       const { createInvoice } = await import('./invoice.js');
       await busy(el, () => createInvoice(job()));
     },
     'open-invoice': async (el) => {
+      if (!(await confirmDiscard())) return;
       const { openInvoice } = await import('./invoice.js');
       openInvoice(el.dataset.id);
     },
     'note-edit': () => {
       s.noteDraft = job().notes || '';
+      s.noteWas = s.noteDraft;
       s.update();
       const field = document.getElementById('jf-note');
       field?.focus();
       field?.scrollIntoView({ block: 'center' });
     },
-    'note-cancel': () => {
+    'note-cancel': async () => {
+      if (!(await confirmDiscard(noteDirty()))) return;
       s.noteDraft = null;
       s.update();
+      focusIn('[data-act=note-edit]');
     },
     'note-save': (el) => busy(el, async () => {
-      await save({ t: 'jobs', id: s.id, set: { notes: s.noteDraft } });
+      if (!await saveEdits({ t: 'jobs', id: s.id, set: { notes: s.noteDraft }, was: { notes: s.noteWas } })) return;
       s.noteDraft = null;
+      s.update();
+      focusIn('[data-act=note-edit]');
       toast('Note saved.');
     }),
   };
@@ -276,7 +304,7 @@ function jobSheet(id, prefill = {}) {
     item: (el) => {
       const it = s.draft.items[Number(el.dataset.i)];
       const k = el.dataset.k;
-      it[k] = k === 'p' ? toCents(el.value) : k === 'q' ? Number(el.value) || 0 : el.value;
+      it[k] = k === 'p' ? toCents(el.value) : k === 'q' ? toQty(el.value) : el.value;
       s.update();
     },
     'price-qty': (el) => {
@@ -402,7 +430,7 @@ function viewJob(s, job) {
       <div class="fact">
         <span class="fact-k">Notes</span>
         <div class="fact-v">
-          ${s.noteDraft != null ? html`<textarea id="jf-note" rows="4" data-in="note">${s.noteDraft}</textarea>
+          ${s.noteDraft != null ? html`<textarea id="jf-note" aria-label="Job note" rows="4" data-in="note">${s.noteDraft}</textarea>
             <div class="link-row"><button class="btn sm primary" type="button" data-act="note-save">Save note</button><button class="btn sm ghost" type="button" data-act="note-cancel">Cancel</button></div>`
             : html`${job.notes ? html`<p class="pre">${job.notes}</p>` : html`<span class="muted">No notes</span>`}
               ${office || canWork(job) ? html`<button class="link" type="button" data-act="note-edit">${job.notes ? 'Edit note' : 'Add a note'}</button>` : ''}`}
@@ -513,10 +541,10 @@ function editForm(s) {
       ${d.items.length ? html`<div class="item-rows">
         <div class="item-head" aria-hidden="true"><span>Description</span><span>Qty</span><span>Price</span><span></span></div>
         ${d.items.map((it, i) => html`<div class="item-row">
-          <label class="item-field"><span>Description</span><input id="item-d-${i}" aria-label="Description" value="${it.d}" data-in="item" data-i="${i}" data-k="d" maxlength="300"></label>
-          <label class="item-field"><span>Quantity</span><input aria-label="Quantity" type="number" inputmode="decimal" step="any" min="0" value="${it.q}" data-in="item" data-i="${i}" data-k="q"></label>
-          <label class="item-field"><span>Price each ($)</span><input aria-label="Price each in dollars" inputmode="decimal" value="${centsInput(it.p)}" placeholder="0" data-in="item" data-i="${i}" data-k="p"></label>
-          <button type="button" class="icon-btn" data-act="remove-item" data-i="${i}" aria-label="Remove line">${ic('x', 18)}</button>
+          <label class="item-field"><span>Description</span><input id="item-d-${i}" aria-label="Description, line ${i + 1}" value="${it.d}" data-in="item" data-i="${i}" data-k="d" maxlength="300"></label>
+          <label class="item-field"><span>Quantity</span><input aria-label="Quantity, line ${i + 1}" type="number" inputmode="decimal" step="any" min="0" value="${it.q}" data-in="item" data-i="${i}" data-k="q"></label>
+          <label class="item-field"><span>Price each ($)</span><input aria-label="Price each in dollars, line ${i + 1}" inputmode="decimal" value="${centsInput(it.p)}" placeholder="0" data-in="item" data-i="${i}" data-k="p"></label>
+          <button type="button" class="icon-btn" data-act="remove-item" data-i="${i}" aria-label="Remove line ${i + 1}">${ic('x', 18)}</button>
         </div>`)}
       </div>` : ''}
       <div class="item-adds">
@@ -524,6 +552,7 @@ function editForm(s) {
         ${s.pick.open ? '' : pricePicker(s.pick, d.service_id)}
       </div>
       ${s.pick.open ? pricePicker(s.pick, d.service_id) : ''}
+      ${taxChoice(d.tax, db.places.get(d.place_id) || placesOf(d.client_id)[0])}
       <div class="sum-row">
         <label class="inline">Tax % <input name="tax" type="number" inputmode="decimal" step="any" min="0" max="30" value="${d.tax}" data-in="field"></label>
         <span>Total <b>${money(t.total)}</b></span>
@@ -542,9 +571,9 @@ function editForm(s) {
         <button type="button" class="chip" data-act="quick-date" data-date="${addDays(today(), 1)}">Tomorrow</button>
         ${d.date ? html`<button type="button" class="chip" data-act="quick-date" data-date="">No day yet</button>` : ''}
       </div>
-      <p class="label-sm">Who’s going</p>
+      <div class="who" role="group" aria-labelledby="jf-who"><p class="label-sm" id="jf-who">Who’s going</p>
       ${crews().length ? html`<div class="chips">${crews().map((c) => html`<button type="button" class="chip" data-act="add-crew" data-id="${c.id}">${ic('team', 16)}${c.name}</button>`)}</div>` : ''}
-      <div class="chips">${teamList.map((u) => html`<button type="button" class="chip person" data-act="toggle-person" data-id="${u.id}" aria-pressed="${d.people.includes(u.id)}">${avatar(u.id, 20)}${u.name}</button>`)}</div>
+      <div class="chips">${teamList.map((u) => html`<button type="button" class="chip person" data-act="toggle-person" data-id="${u.id}" aria-pressed="${d.people.includes(u.id)}">${avatar(u.id, 20)}${u.name}</button>`)}</div></div>
       ${!s.id || !hasDate(s) ? html`<div class="grid2 repeat">
         <label class="field"><span>Repeat</span><select data-change="every">
           ${[[0, 'Doesn’t repeat'], [1, 'Every week'], [2, 'Every 2 weeks'], [4, 'Every 4 weeks']].map(([v, l]) => html`<option value="${v}"${raw(v === s.repeat.every ? ' selected' : '')}>${l}</option>`)}
@@ -590,27 +619,32 @@ async function saveDraft(s) {
   if (status !== 'done' && s.base?.status === 'done') set.done = null;
 
   const ops = [];
-  const firstId = s.id || uid();
+  const firstId = s.id || s.newId;
   if (s.id) {
     // Send only what was changed in this edit, so a crew's "Mark done" or note made
     // meanwhile isn't overwritten with the old values.
-    const base = { ...fieldsOf(s.base), status: s.base.status };
-    for (const k of Object.keys(set)) if (JSON.stringify(set[k]) === JSON.stringify(base[k]) && k !== 'done') delete set[k];
-    if (Object.keys(set).length) ops.push({ t: 'jobs', id: s.id, set });
+    const { done } = set;
+    delete set.done;
+    const edit = changes({ ...fieldsOf(s.base), status: s.base.status }, set);
+    if (done !== undefined) edit.set.done = done;
+    for (const k of Object.keys(set)) delete set[k];
+    Object.assign(set, edit.set);
+    if (Object.keys(set).length) ops.push({ t: 'jobs', id: s.id, ...edit });
   } else {
     ops.push({ t: 'jobs', id: firstId, new: true, set });
   }
   const repeats = repeatVisits(fields, s.repeat.every, s.repeat.times);
-  for (const visit of repeats) ops.push({ t: 'jobs', id: uid(), new: true, set: visit });
+  repeats.forEach((visit, i) => ops.push({ t: 'jobs', id: s.visitIds[i] ||= uid(), new: true, set: visit }));
   if (repeats.length || ['date','time','hours','people','status'].some(key => key in set)) {
     const hit = firstOverlap([{ ...before, ...set }, ...repeats], db.jobs.values(), s.id);
     if (hit && !await confirmBox('Overlapping crew assignment', {
       detail: overlapMessage(hit, userName, clientName), yes: 'Schedule anyway', no: 'Review times'
     })) return;
   }
-  if (ops.length) await save(ops);
+  if (ops.length && !await saveEdits(ops)) return;
   toast(repeats.length ? `Scheduled ${repeats.length + 1} visits.` : !ops.length ? 'Nothing changed.' : s.id ? 'Job saved.' : 'Job added.');
   s.id = firstId;
+  s.visitIds = [];
   s.editing = false;
   s.repeat.every = 0;
   s.update();

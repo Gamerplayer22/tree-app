@@ -3,17 +3,18 @@
 import { randomId, hashPassword, passwordProblem } from './auth.js';
 
 export class Bad extends Error {
-  constructor(message, status = 400) {
+  constructor(message, status = 400, more = {}) {
     super(message);
     this.status = status;
+    this.more = more; // goes along with the message to the screen
   }
 }
 
 export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos', 'expenses', 'receipts', 'prices'];
 export const JOB_STATUS = ['request', 'estimate', 'scheduled', 'in_progress', 'done', 'canceled'];
-const JSON_COLS = { clients: ['tags'], crews: ['members'], jobs: ['items', 'people'], invoices: ['items'] };
+export const JSON_COLS = { clients: ['tags'], crews: ['members'], jobs: ['items', 'people'], invoices: ['items', 'edits'] };
 const OFFICE = ['owner', 'supervisor'];
-const REV = "(SELECT v FROM meta WHERE k = 'rev')";
+export const REV = "(SELECT v FROM meta WHERE k = 'rev')";
 
 export const DEFAULT_SERVICES = [
   ['Tree work', '#94601c'],
@@ -67,7 +68,7 @@ const time = pattern(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 08:30.');
 // Colors are stored as '' when not set (the columns don't allow NULL).
 const color = (optional = true) => (v) => pattern(/^#[0-9a-fA-F]{6}$/, 'Pick a color.', optional)(v) ?? '';
 const bool = (v) => (v === false || v === 0 || v === '0' ? 0 : 1);
-const has = (obj, key) => typeof key === 'string' && Object.hasOwn(obj, key);
+export const has = (obj, key) => typeof key === 'string' && Object.hasOwn(obj, key);
 const ids = (v) => {
   const list = Array.isArray(v) ? v : [];
   if (list.length > 60) throw new Bad('Too many selected.');
@@ -95,7 +96,7 @@ const username = (v) => {
 // What a price is charged per. Keep in step with UNITS in app/js/views/prices.js.
 export const PRICE_UNITS = ['each', 'inch', 'foot', 'hour', 'sqft', 'yard', 'visit'];
 
-const RULES = {
+export const RULES = {
   users: { username, name: str(80), role: oneOf('owner', 'supervisor', 'lead', 'crew'), phone: str(40), color: color(), active: bool },
   services: { name: str(60), color: color(false), sort: int(0, 1000) },
   crews: { name: str(60), color: color(), members: ids },
@@ -118,16 +119,25 @@ const RULES = {
   prices: { name: str(80), unit: oneOf(...PRICE_UNITS), price: int(0, 1e9), min: int(0, 1e9), service_id: id(true), notes: str(300), sort: int(0, 10000) },
 };
 
-const REQUIRED = {
+export const REQUIRED = {
   users: ['username', 'name', 'role'], services: ['name', 'color'], crews: ['name'], clients: ['name'],
   places: ['client_id'], jobs: ['client_id'], invoices: ['client_id', 'issued'], times: ['user_id', 'start'], photos: [],
   expenses: ['date', 'category', 'amount'], receipts: ['amount'], prices: ['name', 'unit'],
 };
 
-const SETTINGS = {
+export const SETTINGS = {
   company: str(100), phone: str(40), email: str(120), address: str(200), tax: num(0, 30),
+  tax_out: num(0, 30, true), // the usual rate outside the home town
   terms: str(1500), pay_note: str(500), due_days: int(0, 120),
   // Invoice editor: extra lines and messages printed on invoices and estimates.
+  // Where the shop is on the map: the company address, where everyone meets and jobs start.
+  shop_lat: num(-90, 90, true), shop_lng: num(-180, 180, true),
+  // What a new account's password starts as; everyone must replace it at their first sign-in.
+  start_password: (v) => {
+    v = str(200)(v);
+    if (v && v.length < 8) throw new Bad('Use at least 8 characters for the starting password.');
+    return v;
+  },
   website: str(120), license: str(80), invoice_note: str(1000), estimate_note: str(1000), estimate_days: int(1, 365),
   logo: (v) => {
     v = String(v ?? '');
@@ -136,7 +146,7 @@ const SETTINGS = {
     return v;
   },
 };
-const PUBLIC_SETTINGS = ['company', 'phone', 'address', 'email'];
+const PUBLIC_SETTINGS = ['company', 'phone', 'address', 'email', 'shop_lat', 'shop_lng'];
 
 function cleanFields(t, set) {
   const rules = RULES[t];
@@ -155,12 +165,12 @@ function lineTotal(itemsJson, tax) {
 }
 
 // ---- shaping rows for the person asking ------------------------------------
-function parse(text, fallback) {
+export function parse(text, fallback) {
   try { return JSON.parse(text); } catch { return fallback; }
 }
 
 export function meShape(u) {
-  return { id: u.id, username: u.username, name: u.name, role: u.role, phone: u.phone, color: u.color };
+  return { id: u.id, username: u.username, name: u.name, role: u.role, phone: u.phone, color: u.color, mustChange: Boolean(u.must_change) };
 }
 
 // Crew and crew leads work in the field: no prices, invoices or company money.
@@ -172,6 +182,7 @@ function shape(t, row, user) {
   if (t === 'users') {
     const out = { id: row.id, name: row.name, role: row.role, phone: row.phone, color: row.color, active: row.active, has_pass: row.pass ? 1 : 0 };
     if (user.role === 'owner') out.username = row.username;
+    if (!fieldRole(user)) out.must_change = row.must_change;
     return out;
   }
   if (t === 'receipts' && user.role !== 'owner') delete row.fee;
@@ -207,8 +218,11 @@ function scoped(db, t, user, filter = '1', args = []) {
 // ---- sync: everything that changed since the device last asked -------------
 export async function sync(env, user, since) {
   const db = env.DB;
-  const rev = await db.prepare("SELECT v FROM meta WHERE k = 'rev'").first('v');
+  const marks = Object.fromEntries((await db.prepare("SELECT k, v FROM meta WHERE k IN ('rev', 'full')").all()).results.map((r) => [r.k, r.v]));
+  const { rev } = marks;
   let reset = false;
+  // After a restore every device starts over, so nothing it held before stays on screen.
+  if (since && since < (marks.full || 0)) since = 0;
   if (since > rev) {
     since = 0;
     reset = true;
@@ -262,6 +276,10 @@ function permit(user, t, action, existing, set, rowId) {
       throw new Bad('You can’t change your own role or turn off your own account.', 403);
     }
     // A supervisor may only set a new password for crew and crew leads (handled in save).
+    if (role === 'supervisor' && action === 'add') {
+      if (['crew', 'lead'].includes(set.role)) return;
+      throw new Bad('Supervisors can add crew and crew leads. Ask the owner to add anyone else.', 403);
+    }
     if (role === 'supervisor' && action === 'edit' && !Object.keys(set).length && ['crew', 'lead'].includes(existing?.role)) return;
     if (role !== 'owner') throw new Bad('Only the owner can change the team.', 403);
     if (self && action === 'del') throw new Bad('You can’t delete your own account.', 403);
@@ -306,17 +324,27 @@ function permit(user, t, action, existing, set, rowId) {
   throw new Bad('Ask a supervisor to change that.', 403);
 }
 
+const HAS_INVOICE = 'This job already has an invoice.';
+// What can't change on a paid invoice without saying why (`reason`), and is then written down.
+const PAID_LOCKED = ['items', 'tax', 'issued', 'due', 'notes', 'client_id', 'job_id'];
+
 // ---- save: a list of changes, applied together or not at all ----------------
-export async function save(env, user, ops) {
+// Cancels the whole batch it's in unless `sql` holds at that moment: meta.v can't be empty.
+export const must = (db, sql, ...args) => db.prepare(`UPDATE meta SET v = CASE WHEN (${sql}) THEN v END WHERE k = 'rev'`).bind(...args);
+export const broke = (err) => /NOT NULL.*meta\.v/.test(String(err?.message));
+const LIVE_CLIENT = 'EXISTS (SELECT 1 FROM clients WHERE id = ? AND deleted = 0)';
+
+export async function save(env, user, ops, tries = 0) {
   if (!Array.isArray(ops) || !ops.length) throw new Bad('Nothing to save.');
   if (ops.length > 60) throw new Bad('Too many changes at once.');
   const db = env.DB;
   const stmts = [db.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'")];
   const touched = {};
   const touch = (t, rowId) => (touched[t] ||= new Set()).add(rowId);
-  const gone = [];
+  const firstInvoices = [];
   let approval = null;
   let settingsTouched = false;
+  const atEnd = []; // what has to be true once everything is written
 
   for (const op of ops) {
     const t = op?.t;
@@ -334,13 +362,16 @@ export async function save(env, user, ops) {
     if (t === 'receipts') throw new Bad('Imported transactions are read-only.', 403);
     if (t === 'expenses' && user.role !== 'owner') throw new Bad('Only the owner can manage expenses.', 403);
     const rowId = op.id ? id()(op.id) : randomId();
-    const existing = op.new ? null : await scoped(db, t, user, 'id = ? AND deleted = 0', [rowId]).first();
+    const existing = !op.new || op.id ? await scoped(db, t, user, 'id = ? AND deleted = 0', [rowId]).first() : null;
+    // "New" with an id that's already here is the same form sent again: the first save worked but
+    // its answer got lost on the way. Update that record instead of adding a second one.
+    const again = Boolean(op.new && existing);
+    const isNew = op.new && !existing;
     if (!op.new && !existing && user.role === 'crew') throw new Bad('This record is unavailable.', 403);
     if (!op.new && !existing) throw new Bad('That was changed or removed by someone else. Refresh and try again.', 409);
 
     if (op.del) {
       permit(user, t, 'del', existing, {}, rowId);
-      if (t === 'photos') gone.push(rowId);
       stmts.push(...(await deleteStatements(db, t, rowId)));
       touch(t, rowId);
       continue;
@@ -349,25 +380,68 @@ export async function save(env, user, ops) {
     const set = cleanFields(t, op.set);
     if (t === 'invoices' && 'status' in set) set.ledger_paid = 0;
     if (t === 'expenses' && (set.category === '' || set.amount === 0)) throw new Bad('Enter a category and a nonzero amount.');
-    permit(user, t, op.new ? 'add' : 'edit', existing, set, rowId);
+    if (again) {
+      permit(user, t, 'add', null, set, rowId); // only for someone who may add this at all
+      for (const k of Object.keys(set)) if (set[k] === existing[k]) delete set[k];
+      if (!Object.keys(set).length && op.password == null) {
+        touch(t, rowId); // nothing left to change: just answer with the record
+        continue;
+      }
+      try {
+        permit(user, t, 'edit', existing, set, rowId);
+      } catch {
+        throw new Bad('This was already saved. Close this form, and ask the office if something needs changing.', 409);
+      }
+    } else permit(user, t, isNew ? 'add' : 'edit', existing, set, rowId);
+
+    // `was`: what the form said when it was opened. If someone has changed that since, don't
+    // replace their version without asking. (Already the same as mine: a retry, or they agree.)
+    // `tried`: what this same form sent before, when no answer came back. That's theirs, not someone else's.
+    const was = op.was && typeof op.was === 'object' ? op.was : null;
+    if (existing && (was || again)) {
+      const lists = JSON_COLS[t] || [];
+      const mine = [was, ...(Array.isArray(op.tried) ? op.tried.slice(-10) : [])].filter((x) => x && typeof x === 'object');
+      const knew = (k) => mine.some((x) => {
+        try { return has(x, k) && RULES[t][k](x[k]) === existing[k]; } catch { return false; }
+      });
+      const newer = Object.keys(set).filter((k) => (again || has(was, k)) && set[k] !== existing[k] && !knew(k));
+      if (newer.length && again) throw new Bad('This was already added, and someone has changed it since. Close this form and open the saved one.', 409);
+      if (newer.length) {
+        const fields = newer.map((k) => ({
+          k, value: lists.includes(k) ? parse(existing[k], []) : existing[k],
+          now: ['notes', 'title', 'name', 'phone', 'email', 'address', 'city', 'state', 'zip'].includes(k) ? existing[k] : null,
+        }));
+        throw new Bad('Someone else changed this while you had it open. Reopen it to see their version.', 409, { conflict: { t, id: rowId, fields } });
+      }
+    }
 
     if ('name' in set && !set.name && ['clients', 'services', 'crews', 'users', 'prices'].includes(t)) throw new Bad('Add a name.');
     if (t === 'jobs' || t === 'invoices') {
-      if (op.new || 'items' in set || 'tax' in set) {
+      if (isNew || 'items' in set || 'tax' in set) {
         if (t === 'invoices' && existing?.source_tax != null &&
           (set.items !== undefined && set.items !== existing.items || set.tax !== undefined && set.tax !== existing.tax)) set.source_tax = null;
         set.total = lineTotal(set.items ?? existing?.items ?? '[]', set.tax ?? existing?.tax ?? 0);
+      }
+    }
+    if (t === 'invoices' && existing?.status === 'paid') {
+      const what = PAID_LOCKED.filter((k) => k in set && set[k] !== existing[k]);
+      if (what.length) {
+        const why = str(500)(op.reason);
+        if (!why) throw new Bad('This invoice is paid. Say why you’re changing it.', 409);
+        const entry = { at: Date.now(), by: user.id, why, what, from: existing.total, to: set.total ?? existing.total };
+        stmts.push(db.prepare("UPDATE invoices SET edits = json_insert(edits, '$[#]', json(?)) WHERE id = ?").bind(JSON.stringify(entry), rowId));
       }
     }
     if (t === 'users') {
       if (op.password != null) {
         // Your own password changes only through /api/password, which asks for the current one.
         if (rowId === user.id) throw new Bad('Change your password in Settings → Your account.', 403);
-        const canReset = user.role === 'owner' || (user.role === 'supervisor' && existing && ['crew', 'lead'].includes(existing.role) && !set.role);
+        const canReset = user.role === 'owner' || (user.role === 'supervisor' && ['crew', 'lead'].includes(isNew ? set.role : existing?.role) && (isNew || !set.role));
         if (!canReset) throw new Bad('Only the owner can set this person’s password.', 403);
         const problem = passwordProblem(op.password);
         if (problem) throw new Bad(problem);
         set.pass = await hashPassword(op.password);
+        set.must_change = 1; // they choose their own the first time they sign in
         stmts.push(db.prepare('DELETE FROM password_requests WHERE user_id = ?').bind(rowId));
       }
       const turnedOff = set.active === 0 && existing?.active;
@@ -375,7 +449,14 @@ export async function save(env, user, ops) {
       if (turnedOff || newRole) stmts.push(db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(rowId));
     }
 
-    if (op.new) {
+    // Nothing may be added to, or moved to, a client who was deleted meanwhile: it would be on no screen.
+    if (['places', 'jobs', 'invoices'].includes(t) && set.client_id && (isNew || set.client_id !== existing.client_id)) {
+      const here = ops.some((o) => o?.t === 'clients' && o.id === set.client_id && !o.del);
+      if (!here && !await db.prepare(`SELECT ${LIVE_CLIENT} AS ok`).bind(set.client_id).first('ok')) throw new Bad('That client was deleted. The owner can bring them back in Settings, Import and backup.', 409);
+      atEnd.push(must(db, LIVE_CLIENT, set.client_id));
+    }
+
+    if (isNew) {
       for (const key of REQUIRED[t]) if (set[key] == null || set[key] === '') throw new Bad(`Missing ${key.replace('_id', '')}.`);
       if (t === 'clients') set.created = Date.now();
       if (t === 'jobs') {
@@ -386,9 +467,19 @@ export async function save(env, user, ops) {
       const values = cols.map((c) => set[c]);
       let extraCols = '';
       let extraVals = '';
+      // `first`: the person was told this job has no invoice yet. If someone else has just made
+      // one, don't make a second (checked again inside the save, for two at the same moment).
+      const noInvoiceYet = "NOT EXISTS (SELECT 1 FROM invoices WHERE job_id = ? AND deleted = 0 AND status != 'void')";
+      const first = t === 'invoices' && op.first && set.job_id ? set.job_id : null;
+      if (first) {
+        firstInvoices.push(rowId);
+        if (!(await db.prepare(`SELECT ${noInvoiceYet} AS ok`).bind(first).first('ok'))) throw new Bad(HAS_INVOICE, 409);
+      }
       if (t === 'jobs' || t === 'invoices') {
         const counter = t === 'jobs' ? 'job_no' : 'inv_no';
-        stmts.push(db.prepare(`UPDATE meta SET v = v + 1 WHERE k = '${counter}'`));
+        stmts.push(first
+          ? db.prepare(`UPDATE meta SET v = v + 1 WHERE k = '${counter}' AND ${noInvoiceYet}`).bind(first)
+          : db.prepare(`UPDATE meta SET v = v + 1 WHERE k = '${counter}'`));
         extraCols = ', no';
         extraVals = `, CAST((SELECT v FROM meta WHERE k = '${counter}') AS TEXT)`;
       }
@@ -396,17 +487,25 @@ export async function save(env, user, ops) {
       const params = `?, ${cols.map(() => '?').join(', ')}${extraVals}, ${REV}`;
       if (t === 'users' && op.requestId != null) {
         if (ops.length !== 1 || !set.pass) throw new Bad('Set a password and approve one request at a time.');
+        if (user.role !== 'owner') throw new Bad('Only the owner can approve account requests.', 403);
         approval = id()(op.requestId);
         // Create and consume together. A stale or dismissed request cannot create a user.
         stmts.push(db.prepare(`${insert} SELECT ${params} WHERE EXISTS (SELECT 1 FROM account_requests WHERE id = ?)`)
           .bind(rowId, ...values, approval));
         stmts.push(db.prepare('DELETE FROM account_requests WHERE id = ? RETURNING id').bind(approval));
+      } else if (first) {
+        stmts.push(db.prepare(`${insert} SELECT ${params} WHERE ${noInvoiceYet}`).bind(rowId, ...values, first));
       } else {
         stmts.push(db.prepare(`${insert} VALUES (${params})`).bind(rowId, ...values));
       }
     } else {
       const cols = Object.keys(set);
       if (!cols.length) continue;
+      // The checks above looked at `existing`. If it was deleted or one of those fields was saved in
+      // the meantime, the whole save stops here and is checked again from the start.
+      const seen = cols.filter((k) => has(RULES[t], k) && (again || (was && has(was, k))));
+      if (t === 'invoices' && cols.some((k) => PAID_LOCKED.includes(k)) && !seen.includes('status')) seen.push('status');
+      stmts.push(must(db, `EXISTS (SELECT 1 FROM ${t} WHERE id = ? AND deleted = 0${seen.map((k) => ` AND ${k} IS ?`).join('')})`, rowId, ...seen.map((k) => existing[k])));
       stmts.push(db.prepare(
         `UPDATE ${t} SET ${cols.map((c) => `${c} = ?`).join(', ')}, rev = ${REV} WHERE id = ?`
       ).bind(...cols.map((c) => set[c]), rowId));
@@ -415,13 +514,20 @@ export async function save(env, user, ops) {
   }
 
   try {
-    const result = await db.batch(stmts);
+    const result = await db.batch([...stmts, ...atEnd]);
     if (approval && !result.at(-1).results.length) throw new Bad('This request was already handled.', 409);
   } catch (err) {
-    if (/UNIQUE/.test(String(err?.message))) throw new Bad('That username is already taken.', 409);
+    const message = String(err?.message);
+    if (broke(err)) {
+      if (tries < 4) return save(env, user, ops, tries + 1);
+      throw new Bad('Someone else is changing this right now. Try again.', 409);
+    }
+    if (/UNIQUE/.test(message)) throw new Bad(/username/.test(message) ? 'That username is already taken.' : 'This was already saved. Refresh to see it.', 409);
     throw err;
   }
-  if (gone.length && env.PHOTOS) await env.PHOTOS.delete(gone.flatMap((pid) => [`f/${pid}`, `t/${pid}`])).catch(() => {});
+  for (const invoice of firstInvoices) {
+    if (!(await db.prepare('SELECT 1 AS ok FROM invoices WHERE id = ?').bind(invoice).first('ok'))) throw new Bad(HAS_INVOICE, 409);
+  }
   return readBack(db, user, touched, settingsTouched);
 }
 
@@ -430,6 +536,7 @@ async function deleteStatements(db, t, rowId) {
   if (t === 'clients') {
     const n = await db.prepare('SELECT COUNT(*) AS n FROM invoices WHERE client_id = ? AND deleted = 0').bind(rowId).first('n');
     if (n) throw new Bad('This client has invoices, so it can’t be deleted. Mark the client inactive instead.');
+    out.push(must(db, 'NOT EXISTS (SELECT 1 FROM invoices WHERE client_id = ? AND deleted = 0)', rowId)); // also not one made this instant
     out.push(db.prepare(`UPDATE places SET deleted = 1, rev = ${REV} WHERE client_id = ? AND deleted = 0`).bind(rowId));
     out.push(db.prepare(`UPDATE jobs SET deleted = 1, rev = ${REV} WHERE client_id = ? AND deleted = 0`).bind(rowId));
     out.push(db.prepare(`UPDATE photos SET deleted = 1, rev = ${REV} WHERE client_id = ? AND deleted = 0`).bind(rowId));
@@ -437,6 +544,7 @@ async function deleteStatements(db, t, rowId) {
   if (t === 'jobs') {
     const n = await db.prepare('SELECT COUNT(*) AS n FROM invoices WHERE job_id = ? AND deleted = 0').bind(rowId).first('n');
     if (n) throw new Bad('This job has an invoice. Delete or void the invoice first.');
+    out.push(must(db, 'NOT EXISTS (SELECT 1 FROM invoices WHERE job_id = ? AND deleted = 0)', rowId));
     out.push(db.prepare(`UPDATE photos SET deleted = 1, rev = ${REV} WHERE owner_id = ? AND deleted = 0`).bind(rowId));
   }
   if (t === 'users') {
@@ -485,9 +593,13 @@ export async function addPhoto(env, user, form) {
   const n = (v) => Math.max(0, Math.min(20000, Math.round(Number(v) || 0)));
   await env.DB.batch([
     env.DB.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'"),
+    must(env.DB, `EXISTS (SELECT 1 FROM ${owner} WHERE id = ? AND deleted = 0)`, ownerId), // deleted while the picture was on its way
     env.DB.prepare(`INSERT INTO photos (id, owner, owner_id, client_id, w, h, size, note, by, created, rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${REV})`)
       .bind(photoId, owner, ownerId, owner === 'jobs' ? row.client_id : row.id, n(form.get('w')), n(form.get('h')), full.size, str(300)(form.get('note')), user.id, Date.now()),
-  ]);
+  ]).catch(async (err) => {
+    await env.PHOTOS.delete([`f/${photoId}`, `t/${photoId}`]); // the two files just added above
+    throw broke(err) ? new Bad('That was removed. Refresh and try again.', 404) : err;
+  });
   return readBack(env.DB, user, { photos: new Set([photoId]) });
 }
 
@@ -597,33 +709,11 @@ export async function importRows(env, user, body) {
   return { imported: rows.length, skipped };
 }
 
-// ---- export (owner): everything in one file, without passwords ---------------
-export async function exportAll(env, user) {
-  if (user.role !== 'owner') throw new Bad('Only the owner can download a backup.', 403);
-  const db = env.DB;
-  const results = await db.batch([
-    ...TABLES.map((t) => db.prepare(`SELECT * FROM ${t} WHERE deleted = 0`)),
-    db.prepare('SELECT k, v FROM settings'),
-  ]);
-  const data = {};
-  TABLES.forEach((t, i) => {
-    data[t] = results[i].results.map((row) => {
-      for (const col of JSON_COLS[t] || []) row[col] = parse(row[col], []);
-      delete row.pass;
-      delete row.rev;
-      delete row.deleted;
-      return row;
-    });
-  });
-  data.settings = Object.fromEntries(results[TABLES.length].results.map(({ k, v }) => [k, parse(v, v)]));
-  return { app: 'tree-app', exported: new Date().toISOString(), data };
-}
-
-export function setupStatements(db, { company, name, user, pass, ownerId }) {
+export function setupStatements(db, { company, name, user, pass, ownerId, temporary = 0 }) {
   return [
     db.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'"),
-    db.prepare(`INSERT INTO users (id, username, name, role, pass, rev) SELECT ?, ?, ?, 'owner', ?, ${REV} WHERE NOT EXISTS (SELECT 1 FROM users)`)
-      .bind(ownerId, user, name, pass),
+    db.prepare(`INSERT INTO users (id, username, name, role, pass, must_change, rev) SELECT ?, ?, ?, 'owner', ?, ?, ${REV} WHERE NOT EXISTS (SELECT 1 FROM users)`)
+      .bind(ownerId, user, name, pass, temporary),
     db.prepare(`INSERT INTO settings (k, v, rev) VALUES ('company', ?, ${REV}), ('due_days', '15', ${REV}) ON CONFLICT(k) DO NOTHING`)
       .bind(JSON.stringify(company)),
     db.prepare(
@@ -634,4 +724,24 @@ export function setupStatements(db, { company, name, user, pass, ownerId }) {
   ];
 }
 
+// Setting the app up for a company in one go: its details and everyone's accounts, all starting
+// with the same password, which each person must replace. Only alongside a new owner.
+export function setupTeam(db, { ownerId, pass, team, settings }) {
+  if (!Array.isArray(team) || team.length > 60) throw new Bad('List up to 60 people.');
+  const when = 'WHERE EXISTS (SELECT 1 FROM users WHERE id = ?)';
+  const people = team.map((p) => {
+    const set = cleanFields('users', { username: p?.username, name: p?.name, role: p?.role });
+    if (!set.username || !set.name || !set.role) throw new Bad('Everyone needs a name, a username and a role.');
+    return db.prepare(`INSERT INTO users (id, username, name, role, pass, must_change, rev) SELECT ?, ?, ?, ?, ?, 1, ${REV} ${when}`)
+      .bind(randomId(), set.username, set.name, set.role, pass, ownerId);
+  });
+  const facts = Object.entries(settings || {}).map(([k, v]) => {
+    if (!has(SETTINGS, k)) throw new Bad(`Unknown setting: ${k}.`);
+    return db.prepare(`INSERT INTO settings (k, v, rev) SELECT ?, ?, ${REV} ${when} ON CONFLICT(k) DO UPDATE SET v = excluded.v, rev = excluded.rev`)
+      .bind(k, JSON.stringify(SETTINGS[k](v)), ownerId);
+  });
+  return [...people, ...facts];
+}
+
 export const rules = { username, str };
+export const kinds = { str, int, id, oneOf };

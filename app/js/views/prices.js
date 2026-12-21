@@ -2,7 +2,8 @@
 // Settings → Prices manages it (the owner edits, supervisors read). Pricing a job picks from it.
 import { html, raw, uid, money, toCents, centsInput } from '../util.js';
 import { db, save, isOwner, services, prices, changed } from '../store.js';
-import { openSheet, closeSheet, busy, toast, confirmBox, ic, empty, secIcon } from '../ui.js';
+import { changes, saveEdits } from '../edits.js';
+import { openSheet, closeSheet, busy, toast, confirmBox, COMES_BACK, ic, empty, secIcon } from '../ui.js';
 
 // Keep in step with PRICE_UNITS in src/data.js.
 export const UNITS = {
@@ -34,6 +35,8 @@ const STARTERS = [
   ['Pruning / trimming', 'hour', /tree work|prun|trim|tree/i], ['Deep-root fertilization', 'inch', /treat|health|fert/i],
   ['Insect / disease spray', 'visit', /treat|spray|health/i], ['Lawn mowing', 'visit', /lawn/i], ['Mulch installed', 'yard', /landscap|mulch/i],
 ];
+
+const starterIds = {}; // kept between tries, so a retry can't add them twice
 
 function serviceFor(re) {
   return services().find((s) => re.test(s.name))?.id || null;
@@ -75,7 +78,7 @@ export const pricesActs = {
   'price-starters': (el) => busy(el, async () => {
     const have = new Set(prices().map((p) => p.name.toLowerCase()));
     const ops = STARTERS.filter(([name]) => !have.has(name.toLowerCase()))
-      .map(([name, u, re], i) => ({ t: 'prices', id: uid(), new: true, set: { name, unit: u, price: 0, min: 0, service_id: serviceFor(re), sort: prices().length + i } }));
+      .map(([name, u, re], i) => ({ t: 'prices', id: starterIds[name] ||= uid(), new: true, set: { name, unit: u, price: 0, min: 0, service_id: serviceFor(re), sort: prices().length + i } }));
     if (ops.length) await save(ops);
     toast('Added common items. Tap each one to set your price.');
   }),
@@ -93,7 +96,9 @@ function priceSheet(id) {
     name: p?.name || '', unit: p?.unit || 'inch', price: centsInput(p?.price), min: centsInput(p?.min),
     service_id: p?.service_id || '', notes: p?.notes || '', example: 16,
   };
-  const s = { title: () => (p ? 'Edit price' : 'Add a price') };
+  const opened = { ...d }; // to send only what gets changed
+  const newId = uid(); // kept between tries
+  const s = { title: () => (p ? 'Edit price' : 'Add a price'), track: () => ({ ...d, example: 0 }) };
   const draft = () => ({ name: d.name.trim() || 'This', unit: d.unit, price: toCents(d.price), min: toCents(d.min) });
   s.render = () => {
     const u = UNITS[d.unit] || UNITS.each;
@@ -129,13 +134,16 @@ function priceSheet(id) {
   s.on = {
     save: (el) => busy(el, async () => {
       if (!d.name.trim()) throw new Error('Give the price a name.');
-      const set = { name: d.name.trim(), unit: d.unit, price: toCents(d.price), min: toCents(d.min), service_id: d.service_id || null, notes: d.notes.trim(), sort: p ? p.sort : prices().length };
-      await save({ t: 'prices', id: id || uid(), new: !id, set });
+      const fields = (x) => ({ name: x.name.trim(), unit: x.unit, price: toCents(x.price), min: toCents(x.min), service_id: x.service_id || null, notes: x.notes.trim() });
+      if (p) {
+        const edit = changes(fields(opened), fields(d), p);
+        if (Object.keys(edit.set).length && !await saveEdits({ t: 'prices', id, ...edit })) return;
+      } else await save({ t: 'prices', id: newId, new: true, set: { ...fields(d), sort: prices().length } });
       closeSheet();
       toast('Price saved.');
     }),
     delete: async (el) => {
-      if (!(await confirmBox(`Delete ${p.name}?`, { yes: 'Delete', danger: true, detail: 'Jobs already priced with it keep their lines.' }))) return;
+      if (!(await confirmBox(`Delete ${p.name}?`, { yes: 'Delete', danger: true, detail: 'Jobs already priced with it keep their lines. ' + COMES_BACK }))) return;
       await busy(el, async () => {
         await save({ t: 'prices', id, del: true });
         closeSheet();

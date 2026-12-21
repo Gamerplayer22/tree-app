@@ -1,3 +1,4 @@
+import { update } from '../edits.js';
 import { shiftMs } from '../shifts.js';
 import { finalInvoice } from '../balances.js';
 // Home: today's projects, then what's waiting on an estimate or an invoice.
@@ -8,8 +9,8 @@ import {
   plural, weekStart, parseDay, totals,
 } from '../util.js';
 import {
-  db, state, isOwner, isOffice, jobsOn, visibleJob, invoiceBalance, invoicesOfJob, placeOfJob, clientName, userName, save, isMine, changed,
-  canWork, isLead,
+  db, state, isOwner, isOffice, jobsOn, visibleJob, invoiceBalance, invoicesOfJob, placeOfJob, clientName, userName, isMine, changed,
+  canWork, isLead, shop,
 } from '../store.js';
 import { svcDot, people, jobLabel, empty, ic, avatar, busy, toast, secIcon } from '../ui.js';
 import { payState, payLabel } from './job.js';
@@ -80,12 +81,10 @@ export default {
       changed();
     },
     start: (el) => busy(el, async () => {
-      await save({ t: 'jobs', id: el.dataset.id, set: { status: 'in_progress' } });
-      toast('Job started.');
+      if (await update('jobs', el.dataset.id, { status: 'in_progress' })) toast('Job started.');
     }),
     finish: (el) => busy(el, async () => {
-      await save({ t: 'jobs', id: el.dataset.id, set: { status: 'done', done: today() } });
-      toast('Marked done.');
+      if (await update('jobs', el.dataset.id, { status: 'done', done: today() })) toast('Marked done.');
     }),
     invoice: async (el) => {
       const { createInvoice } = await import('./invoice.js');
@@ -334,11 +333,14 @@ function crewHome() {
           <progress max="${tj.length}" value="${completed}" aria-label="Jobs done today"></progress>
         </div>` : ''}
       </header>
+      ${shop() ? html`<p class="shop-row">${ic('building', 18)}<span class="grow"><b>Meet at the shop</b><span class="muted">${shop().address}</span></span>
+        <a class="btn sm" href="${mapsLink(shop())}" target="_blank" rel="noopener" aria-label="Directions to the shop">${ic('directions', 16)}<span>Directions</span></a></p>` : ''}
       ${tj.length
       ? html`<div class="job-list">${tj.map((j, i) => {
         const prev = tj[i - 1];
-        const mi = prev && prev.status !== 'done' && j.status !== 'done' ? milesBetween(placeOfJob(prev), placeOfJob(j)) : null;
-        return html`${mi != null ? html`<p class="leg" data-key="leg-${j.id}">${ic('directions', 15)}About ${mi < 10 ? mi.toFixed(1) : Math.round(mi)} mi from the job above</p>` : ''}${jobCard(j, { actions: true })}`;
+        const from = !prev && j.status === 'scheduled' ? shop() : prev && prev.status !== 'done' && j.status !== 'done' ? placeOfJob(prev) : null;
+        const mi = from ? milesBetween(from, placeOfJob(j)) : null;
+        return html`${mi != null ? html`<p class="leg" data-key="leg-${j.id}">${ic('directions', 15)}About ${mi < 10 ? mi.toFixed(1) : Math.round(mi)} mi from the ${prev ? 'job above' : 'shop'}</p>` : ''}${jobCard(j, { actions: true })}`;
       })}</div>${nextBar(tj)}`
       : empty('No jobs for you today.', 'Check the schedule or ask your supervisor.')}
     </section>

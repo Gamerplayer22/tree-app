@@ -1,9 +1,10 @@
 // tree-app server: serves the app files and a small JSON API under /api/.
 import {
   sessionUser, createSession, endSession, sessionCookie, hashPassword, checkPassword,
-  passwordProblem, throttled, noteFailure, clearFailures, randomId,
+  passwordProblem, ownPasswordProblem, throttled, noteFailure, clearFailures, randomId,
 } from './auth.js';
-import { sync, save, clock, importRows, exportAll, meShape, setupStatements, rules, Bad, addPhoto, photoFile } from './data.js';
+import { sync, save, clock, importRows, meShape, setupStatements, setupTeam, rules, Bad, addPhoto, photoFile } from './data.js';
+import { ownerOnly, exportAll, checkBackup, restoreBackup, restorePhoto, undoRestore, recoverable, bringBack } from './recover.js';
 
 const HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { ...HEADERS, ...headers } });
@@ -15,16 +16,16 @@ export default {
     try {
       return await api(req, env, url);
     } catch (err) {
-      if (err instanceof Bad) return json({ error: err.message }, err.status);
+      if (err instanceof Bad) return json({ error: err.message, ...err.more }, err.status);
       console.error(err);
       return json({ error: 'Something went wrong on the server. Try again.' }, 500);
     }
   },
 };
 
-async function readBody(req) {
+async function readBody(req, max = 6e6) {
   const size = Number(req.headers.get('content-length') || 0);
-  if (size > 6e6) throw new Bad('That is too much data at once.', 413);
+  if (size > max) throw new Bad('That is too much data at once.', 413);
   try {
     return await req.json();
   } catch {
@@ -42,9 +43,11 @@ async function api(req, env, url) {
     return json({ error: 'Not allowed.' }, 405);
   }
   // Photo uploads arrive as a form (the picture file), everything else as JSON.
-  const upload = post && path === 'photos';
+  const upload = post && (path === 'photos' || path === 'restore-photo');
   if ((path === 'account-request' || path === 'password-request') && Number(req.headers.get('content-length')) > 2048) throw new Bad('Request too large.', 413);
-  const body = post && !upload ? await readBody(req) : null;
+  // A backup is far bigger than anything else, so it's read only once we know it's the owner.
+  const backup = path === 'restore' || path === 'restore-check';
+  const body = post && !upload && !backup ? await readBody(req) : null;
 
   if (path === 'account-request' && post) return requestAccount(req, env, body);
   if (path === 'password-request' && post) return requestPassword(req, env, body);
@@ -67,6 +70,8 @@ const isLocal = (url) => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname)
 
 async function signedIn(req, env, url, path, post, body, user) {
   if (path === 'me') return json({ me: meShape(user) });
+  // Until they've chosen their own password, that's the only thing they can do.
+  if (user.must_change && path !== 'password' && path !== 'logout') return json({ error: 'Choose your own password first.', mustChange: true }, 403);
 
   if (post) {
     switch (path) {
@@ -89,6 +94,16 @@ async function signedIn(req, env, url, path, post, body, user) {
       case 'clock': return json(await clock(env, user, body));
       case 'password': return json(await changePassword(env, user, body));
       case 'import': return json(await importRows(env, user, body));
+      case 'restore-check':
+      case 'restore':
+        ownerOnly(user);
+        return json(await (path === 'restore' ? restoreBackup : checkBackup)(env, user, await readBody(req, 25e6)));
+      case 'restore-undo': return json(await undoRestore(env, user, body));
+      case 'bring-back': return json(await bringBack(env, user, body));
+      case 'restore-photo':
+        ownerOnly(user); // before reading the picture
+        if (Number(req.headers.get('content-length') || 0) > 5e6) throw new Bad('That picture is too big.', 413);
+        return json(await restorePhoto(env, user, await req.formData()));
       case 'photos': {
         if (Number(req.headers.get('content-length') || 0) > 5e6) throw new Bad('That picture is too big.', 413);
         return json(await addPhoto(env, user, await req.formData()));
@@ -105,8 +120,9 @@ async function signedIn(req, env, url, path, post, body, user) {
     }
     switch (path) {
       case 'sync': return json(await sync(env, user, Math.max(0, Number(url.searchParams.get('since')) || 0)));
+      case 'recoverable': return json(await recoverable(env, user));
       case 'export': return json(await exportAll(env, user), 200, {
-        'content-disposition': `attachment; filename="tree-app-backup-${new Date().toISOString().slice(0, 10)}.json"`,
+        'content-disposition': `attachment; filename="prairiescapes-backup-${new Date().toISOString().slice(0, 10)}.json"`,
       });
     }
   }
@@ -182,9 +198,21 @@ async function setup(req, env, body) {
   const problem = passwordProblem(body?.password);
   if (problem) throw new Bad(problem);
   const ownerId = randomId();
-  await env.DB.batch(setupStatements(env.DB, { company, name, user, pass: await hashPassword(body.password), ownerId }));
+  // `temporary`: someone is setting the app up for the owner, who then picks their own password.
+  const temporary = body?.temporary === true ? 1 : 0;
+  const pass = await hashPassword(body.password);
+  try {
+    await env.DB.batch([
+      ...setupStatements(env.DB, { company, name, user, pass, ownerId, temporary }),
+      ...(temporary ? setupTeam(env.DB, { ownerId, pass, team: body.team || [], settings: body.settings }) : []),
+    ]);
+  } catch (err) {
+    if (/UNIQUE.*username/.test(String(err?.message))) throw new Bad('Two people have the same username.', 409);
+    throw err;
+  }
   const row = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(ownerId).first();
   if (!row) return json({ error: 'This app is already set up. Sign in instead.' }, 409);
+  if (temporary) return json({ ok: true }); // whoever set it up isn't the owner: no session
   const token = await createSession(env, row.id);
   return json({ me: meShape(row) }, 200, { 'set-cookie': sessionCookie(req, token) });
 }
@@ -194,8 +222,14 @@ async function changePassword(env, user, body) {
   const problem = passwordProblem(body?.password);
   if (problem) throw new Bad(problem);
   const targetId = body?.id || user.id;
+  if (user.must_change && targetId !== user.id) throw new Bad('Choose your own password first.', 403);
   if (targetId === user.id) {
-    if (!(await checkPassword(String(body?.current || ''), user.pass))) throw new Bad('Your current password is wrong.', 403);
+    // At the first sign-in they have just proved they know the password they were given.
+    if (!user.must_change && !(await checkPassword(String(body?.current || ''), user.pass))) throw new Bad('Your current password is wrong.', 403);
+    if (await checkPassword(body.password, user.pass)) throw new Bad('Pick a password different from the one you have now.');
+    const known = await env.DB.prepare("SELECT v FROM settings WHERE k IN ('company', 'start_password')").all();
+    const easy = ownPasswordProblem(body.password, [user.username, ...known.results.map((r) => JSON.parse(r.v))]);
+    if (easy) throw new Bad(easy);
   } else if (user.role !== 'owner' && user.role !== 'supervisor') {
     throw new Bad('Only the owner or a supervisor can set someone else’s password.', 403);
   }
@@ -208,7 +242,7 @@ async function changePassword(env, user, body) {
   const hash = await hashPassword(body.password);
   await env.DB.batch([
     env.DB.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'"),
-    env.DB.prepare("UPDATE users SET pass = ?, rev = (SELECT v FROM meta WHERE k = 'rev') WHERE id = ?").bind(hash, targetId),
+    env.DB.prepare("UPDATE users SET pass = ?, must_change = ?, rev = (SELECT v FROM meta WHERE k = 'rev') WHERE id = ?").bind(hash, targetId === user.id ? 0 : 1, targetId),
     env.DB.prepare('DELETE FROM password_requests WHERE user_id = ?').bind(targetId),
     targetId === user.id
       ? env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').bind(targetId, user.sid)

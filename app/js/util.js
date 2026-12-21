@@ -83,6 +83,8 @@ const usd0 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD'
 export const money = (cents) => (cents == null ? '' : (cents % 100 ? usd : usd0).format(cents / 100));
 export const money2 = (cents) => usd.format((cents || 0) / 100);
 export const toCents = (dollars) => Math.round((parseFloat(String(dollars).replace(/[$,\s]/g, '')) || 0) * 100);
+// Quantities keep two decimals, the same as the server saves, so totals match while typing.
+export const toQty = (v) => Math.round((Number(v) || 0) * 100) / 100;
 export const centsInput = (cents) => (cents ? (cents / 100).toFixed(2).replace(/\.00$/, '') : '');
 
 export function totals(items = [], tax = 0) {

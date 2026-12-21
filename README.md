@@ -50,8 +50,9 @@ shows up for the owner and supervisors in **Settings → Team and crews** (and o
 Home). The owner can reset anyone; a supervisor can reset crew and crew leads.
 Setting the new password signs that person out everywhere and clears the request.
 The answer on the sign-in screen is the same whether or not the username exists.
+An owner's own password can't be requested this way: see **Locked out** below.
 
-These changes require migrations 0003 and 0005 to 0008 (0008 adds the price list). Apply local migrations with
+These changes require migrations 0003 and 0005 to 0010 (0008 adds the price list, 0009 the record of changes to paid invoices, 0010 the first-password rule). Apply local migrations with
 `npm run db:local` when updating an existing checkout. Apply remote migrations
 before deploying the updated Worker.
 
@@ -76,11 +77,22 @@ the owner account. The local copy keeps its data in `.wrangler/` (not uploaded t
 
 `npm run dev` rebuilds the app every time you save a file. Reload the page to see the change.
 
-To check the server, start `npm run dev` on a fresh database, then in a second terminal:
+To check the server (on a temporary copy with its own empty database, never your local data):
 
 ```bash
 npm test
 ```
+
+To check the screens in a real browser (nothing typed gets lost, roles, keyboard and
+screen-reader basics, and the path from client to paid invoice):
+
+```bash
+npm run test:ui
+```
+
+It uses the Chrome, Brave, Edge or Chromium you already have, on a temporary copy of the
+app with its own empty database, and never touches your local data. If it finds no browser
+the tests are skipped, not passed; set `BROWSER=/path/to/browser` to choose one.
 
 ## Stats → Money Map
 
@@ -108,6 +120,23 @@ Back up current data and review changes first, since a reimport updates matching
 records. Undated payments reduce balances but have no activity period.
 Importing the same file again updates instead of duplicating.
 Afterwards, give your team passwords in **Settings → Team and crews**.
+
+## Prairiescapes LLC: the real company
+
+`npm run prairiescapes` runs the app at http://localhost:8788 with its own database, separate
+from the samples in `npm run dev`. An empty app is filled in once with `npm run accounts`, which
+reads `company.local.json` (company details, people, roles and the starting password). That file
+stays on your computer: git ignores it.
+
+Everyone starts with the starting password and has to choose their own the first time they sign
+in; until then nothing else opens. The same happens after someone's password is reset. The owner
+adds any account in **Settings → Team and crews**; supervisors can add crew and crew leads.
+
+On the real server, run it once right after the first deploy, with the setup code:
+`SETUP_KEY=your-code npm run accounts https://your-address`. Have the owner and supervisors sign
+in straight away: until someone has chosen a password, anyone who guesses the starting one could.
+
+**Settings → Import and backup → Print all data** prints every record, or saves it as one PDF.
 
 ## Put it online (Cloudflare)
 
@@ -139,10 +168,14 @@ If you both changed the same lines, Git stops and asks which version to keep.
 
 ## How it's built
 
-- `app/`: the app people use. Plain JavaScript and CSS, no framework. `npm run build` bundles it into `dist/`. The whole app is about 73 KB gzipped; the first screen loads about 40 KB of it, plus a 30 KB font that's downloaded once.
+- `app/`: the app people use. Plain JavaScript and CSS, no framework. `npm run build` bundles it into `dist/`. The whole app is about 130 KB gzipped; the first screen loads about 70 KB of it, plus a 30 KB font that's downloaded once.
 - `src/`: the server (Cloudflare Worker): sign-in, permissions, and saving. Every rule about who can see or change what is checked here, not only in the app.
 - `migrations/`: the database tables.
 - `tests/api.test.mjs`: end-to-end checks of sign-in, roles, saving, clocking and import.
+- `tests/ui.test.mjs`: real-browser checks of forms, unsaved changes, roles and accessibility (`tests/browser.mjs` runs the browser).
+- `tests/recover.test.mjs`, `tests/recover.ui.test.mjs`: backups, restores (also damaged, incomplete and interrupted ones), undo and deleted records.
+- `tests/shared.ui.test.mjs`, `tests/moment.test.mjs`: two people changing the same record, also at exactly the same moment.
+- `tests/flow.test.mjs`: client → job → estimate → invoice → paid in a real browser, with every amount, and no duplicates after failures, retries or two people at once.
 
 Photos are shrunk on the phone before they're sent (about 1600 pixels, usually 200–400 KB) and kept in Cloudflare R2, with a small copy for the grids. Crew can view photos on their assigned jobs. The office can also view client photos.
 
@@ -161,11 +194,42 @@ a device and use a device screen lock. Crew sync replaces the assigned records
 on changes, including when an assignment is removed. Free-text notes and
 photos on assigned work are visible to crew, so keep prices out of them.
 
-### Owner backups
-In Settings → Import and backup, save the ZIP on a trusted computer. It
-contains records.json and both R2 object paths (f/ and t/) for each active
-photo. Keep a protected copy outside Cloudflare. JSON alone omits the images.
-For large exports use desktop Chrome or Edge. The ZIP is a data export, not
-a database restore. It excludes passwords and sessions. Keep D1 recovery
-available and test recovery on a separate database and bucket before launch.
-The importer reads only the old app's full backup (.json).
+### Backups and getting data back
+All of this is in **Settings → Import and backup**, for the owner only.
+
+**Save a backup.** Backups are not automatic: save the ZIP on a trusted computer regularly, and
+keep a protected copy outside Cloudflare. It holds every record in use and every photo. It leaves
+out passwords, the starting password, sign-ins and requests. The app checks each backup as it's
+made and says so if something in it couldn't be restored. *Records only (JSON)* leaves the photos
+out. For large backups use desktop Chrome or Edge.
+
+**Restore a backup** makes the app match a backup saved by this version or later:
+
+- The file is checked first (checksums, every field, every photo) and you see what would change.
+  A damaged, edited or incomplete file is refused.
+- You type RESTORE to confirm. If anyone changes something in between, you get a new comparison.
+- All records change together or not at all, and the totals are added up again before it counts.
+  If the connection or server stops halfway, the records are either all old or all new.
+- What was there is copied first, in the same step. **Undo this restore** puts it back.
+- Accounts, roles and passwords stay as they are. People who are only in the backup are added
+  switched off and without a password.
+- Job and invoice numbers never go back, so a number is not used twice.
+- Limits: 24 MB of records and 4 GB of ZIP. The safety copy stays in the database, which grows
+  by about the size of the records with every restore.
+
+**Deleted records** brings back clients, jobs, invoices, photos and so on. Deleting hides a record
+and keeps a photo's file, so storage isn't freed. Photos deleted before this version are gone from
+storage; only a backup has those.
+
+**If the database itself is lost or damaged:** set up an empty app and restore the ZIP into it.
+Cloudflare also keeps its own history of the database (D1 Time Travel: 7 days on the free plan, 30
+on the paid one). That covers records but not photo files. Try both once on a separate database and
+bucket before relying on them.
+
+**Locked out:** an owner who forgot their password can be reset by another owner in **Team and
+crews**. With no other owner, someone with access to the server runs
+`npm run owner-password -- USERNAME --online` (without `--online` for `npm run prairiescapes`). It
+prints a one-time password that has to be replaced at the next sign-in. The Cloudflare account is
+the last way in, so the company should own it and keep its sign-in safe.
+
+The "Move data from your old app" box reads only the old app's full backup (.json).

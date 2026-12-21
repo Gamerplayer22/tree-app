@@ -6,9 +6,12 @@ import {
   db, state, save, isOwner, isOffice, team, crews, services, prices, changed, sync, me,
 } from '../store.js';
 import { importPanel, importActs, importChanges } from './dataImport.js';
+import { printAllPanel, printAllActs, printAllChanges } from './printAll.js';
+import { recoverPanels, recoverActs, recoverChanges, recoverInputs } from './recover.js';
 import { pricesTab, pricesActs, pricesInputs } from './prices.js';
 import { invoiceEditorTab, invoiceEditorActs, invoiceEditorInputs, invoiceEditorForms } from './invoiceEditor.js';
-import { ic, openSheet, closeSheet, busy, toast, confirmBox, avatar, roleName, fail, secIcon } from '../ui.js';
+import { changes, saveEdits } from '../edits.js';
+import { ic, openSheet, closeSheet, busy, toast, confirmBox, COMES_BACK, avatar, roleName, fail, secIcon } from '../ui.js';
 
 const COLORS = ['#1e6a4b', '#257de0', '#c2569b', '#94601c', '#6a4ce2', '#0e7c86', '#b5482b', '#5f6b66', '#8a6d00', '#2f4858'];
 const SERVICE_COLORS = ['#94601c', '#c2569b', '#257de0', '#00b894', '#f2a600', '#6a4ce2', '#0e7c86', '#5f6b66'];
@@ -27,7 +30,7 @@ export default {
   count: (p) => ({ services: services().length, prices: prices().length })[currentTab(p)?.[0]] ?? null,
   actions: (p) => {
     const tab = currentTab(p)?.[0];
-    if (tab === 'team' && isOwner()) return html`<button class="btn primary add" type="button" data-act="add-user" aria-label="Add employee" title="Add employee">${ic('addPerson', 22)}<span>Add employee</span></button>`;
+    if (tab === 'team') return html`<button class="btn primary add" type="button" data-act="add-user" aria-label="Add employee" title="Add employee">${ic('addPerson', 22)}<span>Add employee</span></button>`;
     if (tab === 'prices' && isOwner()) return html`<button class="btn primary add" type="button" data-act="add-price" aria-label="Add a price" title="Add a price">${ic('plus', 22)}<span>Add a price</span><span class="short">Price</span></button>`;
     if (tab === 'services') return html`<button class="btn primary add" type="button" data-act="add-service" aria-label="Add a service" title="Add a service">${ic('plus', 22)}<span>Add a service</span><span class="short">Service</span></button>`;
     return '';
@@ -54,8 +57,9 @@ export default {
       const { backup } = await import('../backup.js');
       toast('Preparing backup. Keep this tab open.');
       try {
-        await backup();
-        toast('Backup prepared.');
+        const { problems = [] } = await backup() || {};
+        if (problems.length) toast(`The backup is saved, but it can’t be restored until this is fixed: ${problems[0]}`, { kind: 'bad', ms: 12000 });
+        else toast('Backup saved and checked.');
       } catch (err) {
         if (err.name !== 'AbortError') throw err;
       }
@@ -100,8 +104,10 @@ export default {
     'pick-logo': () => document.getElementById('logo-file')?.click(),
     'clear-logo': (el) => busy(el, () => save({ t: 'settings', set: { logo: '' } })),
     ...importActs,
+    ...printAllActs,
+    ...recoverActs,
   },
-  input: { ...pricesInputs, ...invoiceEditorInputs },
+  input: { ...pricesInputs, ...invoiceEditorInputs, ...recoverInputs },
   change: {
     'settings-tab': (el) => { location.hash = '#/settings/' + el.value; },
     'directions-app': (el) => {
@@ -110,6 +116,8 @@ export default {
     },
     'logo-file': (el) => readLogo(el.files?.[0]),
     ...importChanges,
+    ...printAllChanges,
+    ...recoverChanges,
   },
   forms: {
     me: (form) => busy(form.querySelector('[type=submit]'), async () => {
@@ -126,6 +134,10 @@ export default {
       toast('Password changed. Other devices were signed out.');
     }),
     ...invoiceEditorForms,
+    'start-pass': (form) => busy(form.querySelector('[type=submit]'), async () => {
+      await save({ t: 'settings', set: { start_password: form.elements.start_password.value } });
+      toast('Starting password saved.');
+    }),
   },
 };
 
@@ -194,6 +206,7 @@ async function readLogo(file) {
 function status(u) {
   if (!u.active) return html`<span class="muted">Turned off</span>`;
   if (!u.has_pass) return html`<span class="state state-request">No password yet</span>`;
+  if (u.must_change) return html`<span class="muted">Not used yet</span>`;
   return html`<span class="muted">Can sign in</span>`;
 }
 
@@ -206,8 +219,8 @@ const ABILITIES = [
   ['Clients, estimates, prices, scheduling, invoices', 1, 1, 0, 0],
   ['See the price list and price jobs from it', 1, 1, 0, 0],
   ['Stats and hours for everyone', 1, 1, 0, 0],
-  ['Reset passwords for crew and crew leads', 1, 1, 0, 0],
-  ['Team, roles, invoice editor, price list, services, import and backup', 1, 0, 0, 0],
+  ['Create crew and crew lead accounts, and reset their passwords', 1, 1, 0, 0],
+  ['Supervisor and owner accounts, roles, invoice editor, price list, services, import, backup and printing all data', 1, 0, 0, 0],
 ];
 function whoCanDoWhat() {
   const cell = (v) => (v === 1 ? html`<span class="yes" aria-label="Yes">${ic('check', 16)}</span>` : v === 0 ? html`<span class="no" aria-label="No">—</span>` : html`<span class="some">${v}</span>`);
@@ -247,7 +260,7 @@ function teamTab() {
   </section>` : ''}
   <section class="panel">
     <header class="panel-head"><h2>${secIcon('team', 'green')}People <span class="count">${everyone.filter((u) => u.active).length}</span></h2></header>
-    ${owner ? '' : html`<p class="muted small">You can set new passwords for crew and crew leads. The owner manages everything else.</p>`}
+    ${owner ? '' : html`<p class="muted small">You can add crew and crew leads and set new passwords for them. The owner manages everyone else.</p>`}
     <ul class="rows team-list">${everyone.map((u) => {
       const can = owner || resettable(u);
       const inner = html`<i class="dot" style="--c:${u.color || '#5f6b66'}" title="Schedule color"></i>
@@ -267,18 +280,26 @@ function teamTab() {
       return html`<li data-key="${c.id}">${owner ? html`<button class="row-btn" type="button" data-act="edit-crew" data-id="${c.id}">${inner}${ic('right', 17)}</button>` : html`<div class="row-btn is-static">${inner}</div>`}</li>`;
     })}</ul>` : ''}
   </section>
+  ${owner ? html`<section class="panel">
+    <header class="panel-head"><h2>${secIcon('key', 'amber')}Starting password</h2></header>
+    <form class="form start-pass" data-form="start-pass">
+      <label class="field"><span>Password new accounts start with</span><input name="start_password" value="${state.settings.start_password || ''}" minlength="8" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Type one each time instead"></label>
+      <p class="muted small">Everyone must replace it the first time they sign in. Until then, anyone who knows it and their username could sign in as them, so ask new people to sign in the same day.</p>
+      <div class="row-end"><button class="btn primary" type="submit">Save</button></div>
+    </form>
+  </section>` : ''}
   ${whoCanDoWhat()}`;
 }
 
 // Set a new password for someone else (owner: anyone; supervisor: crew and crew leads).
 function passwordSheet(id) {
   const u = db.users.get(id);
-  const d = { password: '', again: '' };
-  const s = { title: () => (u ? `New password for ${u.name}` : 'New password') };
+  const d = { password: state.settings.start_password || '', again: state.settings.start_password || '' };
+  const s = { title: () => (u ? `New password for ${u.name}` : 'New password'), track: () => d };
   s.render = () => (u ? html`<form class="form" id="pw-form" data-form="pw" autocomplete="off" novalidate>
-    <p class="muted">${roleName(u.role)}. Make sure it’s really them, then tell them the new password in person. Their phones are signed out.</p>
-    <label class="field"><span>New password (8 or more characters)</span><input name="password" type="password" autocomplete="new-password" minlength="8" data-in="p" autofocus></label>
-    <label class="field"><span>Type it again</span><input name="again" type="password" autocomplete="new-password" minlength="8" data-in="p"></label>
+    <p class="muted">${roleName(u.role)}. Make sure it’s really them, then tell them the new password in person. Their phones are signed out, and they choose their own password when they sign in.</p>
+    <label class="field"><span>New password (8 or more characters)</span><input name="password" type="password" autocomplete="new-password" minlength="8" value="${d.password}" data-in="p" autofocus>${state.settings.start_password ? html`<small class="muted">Filled in with the starting password.</small>` : ''}</label>
+    <label class="field"><span>Type it again</span><input name="again" type="password" autocomplete="new-password" minlength="8" value="${d.again}" data-in="p"></label>
     <p class="form-error" role="alert"></p>
   </form>` : html`<p class="muted">This person isn’t on the team anymore.</p>`);
   s.foot = () => html`<button class="btn" type="button" data-act="close-sheet">Cancel</button>${u ? html`<button class="btn primary" type="submit" form="pw-form">${ic('key', 18)}<span>Set password</span></button>` : ''}`;
@@ -332,22 +353,24 @@ function exportCsv(kind) {
 function userSheet(id, request = null) {
   const u = id ? db.users.get(id) : null;
   const self = id === me().id;
-  const d = { name: u?.name || '', username: u?.username || '', role: u?.role || 'crew', phone: u?.phone || '', color: u?.color || COLORS[(db.users.size + 1) % COLORS.length], active: u ? Boolean(u.active) : true, password: '' };
+  const d = { name: u?.name || '', username: u?.username || '', role: u?.role || 'crew', phone: u?.phone || '', color: u?.color || COLORS[(db.users.size + 1) % COLORS.length], active: u ? Boolean(u.active) : true, password: u ? '' : state.settings.start_password || '' };
   if (request) {
     d.name = request.first_name + ' ' + request.last_name;
     d.username = d.name.normalize('NFKD').toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9.]/g, '').slice(0, 40);
     if (!/[a-z0-9]/.test(d.username)) d.username = '';
   }
-  const s = { title: () => (u ? u.name : 'Create employee account'), newPass: !u };
+  const s = { title: () => (u ? u.name : 'Create employee account'), newPass: !u, track: () => d };
+  const opened = { ...d }; // to send only what gets changed
+  const newId = uid(); // kept between tries
   s.render = () => html`<form class="form" data-form="noop" autocomplete="off">
     <label class="field"><span>Name</span><input name="name" value="${d.name}" maxlength="80" data-in="f" autofocus></label>
     <div class="grid2">
       <label class="field"><span>Username</span><input name="username" value="${d.username}" maxlength="40" autocapitalize="none" spellcheck="false" data-in="f"><small class="muted">What they type to sign in.</small></label>
-      <label class="field"><span>Role</span><select name="role" data-in="f"${raw(self ? ' disabled' : '')}>${['crew', 'lead', 'supervisor', 'owner'].map((r) => html`<option value="${r}"${raw(r === d.role ? ' selected' : '')}>${roleName(r)}</option>`)}</select></label>
+      <label class="field"><span>Role</span><select name="role" data-in="f"${raw(self ? ' disabled' : '')}>${(isOwner() ? ['crew', 'lead', 'supervisor', 'owner'] : ['crew', 'lead']).map((r) => html`<option value="${r}"${raw(r === d.role ? ' selected' : '')}>${roleName(r)}</option>`)}</select></label>
     </div>
     <label class="field"><span>Phone</span><input name="phone" type="tel" value="${d.phone}" maxlength="40" data-in="f"></label>
     ${swatches('color', COLORS, d.color, 'Color on the schedule')}
-    ${s.newPass ? html`<label class="field"><span>${u ? 'New password' : 'Password'} (8 or more characters)</span><input name="password" type="password" autocomplete="new-password" minlength="8" value="${d.password}" data-in="f"><small class="muted">Tell them this password. They can change it in Settings.</small></label>`
+    ${s.newPass ? html`<label class="field"><span>${u ? 'New password' : 'Password'} (8 or more characters)</span><input name="password" type="password" autocomplete="new-password" minlength="8" value="${d.password}" data-in="f"><small class="muted">${!u && state.settings.start_password ? 'Filled in with the starting password. ' : ''}Tell them this password. They choose their own the first time they sign in.</small></label>`
       : html`<button class="btn" type="button" data-act="new-pass">${ic('key', 18)}<span>${u?.has_pass ? 'Set a new password' : 'Set a password'}</span></button>`}
     ${u && !self ? html`<label class="check"><input type="checkbox" name="active" data-in="f"${raw(d.active ? ' checked' : '')}> Can sign in (turn off when someone leaves)</label>` : ''}
   </form>`;
@@ -365,18 +388,16 @@ function userSheet(id, request = null) {
       s.update();
     },
     save: (el) => busy(el, async () => {
-      const set = { name: d.name.trim(), username: d.username.trim(), phone: d.phone, color: d.color };
-      if (!self) {
-        set.role = d.role;
-        set.active = d.active;
-      }
+      const fields = (x) => ({ name: x.name.trim(), username: x.username.trim(), phone: x.phone, color: x.color, ...(self ? {} : { role: x.role, active: x.active }) });
+      const set = fields(d);
       if (!set.name || !set.username) throw new Error('Add a name and a username.');
       if (!u) {
         if (d.password.length < 8) throw new Error('Give them a password with 8 or more characters.');
-        await save({ t: 'users', id: uid(), new: true, set, password: d.password, requestId: request?.id });
+        await save({ t: 'users', id: newId, new: true, set, password: d.password, requestId: request?.id });
         toast(`${set.name} can sign in now as “${set.username}”.`);
       } else {
-        await save({ t: 'users', id, set });
+        const edit = changes(fields(opened), set, u);
+        if (Object.keys(edit.set).length && !await saveEdits({ t: 'users', id, ...edit })) return;
         if (s.newPass && d.password) {
           await api.post('password', { id, password: d.password });
           toast('Saved, with the new password.');
@@ -387,7 +408,7 @@ function userSheet(id, request = null) {
       closeSheet();
     }),
     delete: async (el) => {
-      if (!(await confirmBox(`Delete ${u.name}?`, { yes: 'Delete', danger: true, detail: 'Their past jobs and hours stay. To only stop them signing in, turn off “Can sign in” instead.' }))) return;
+      if (!(await confirmBox(`Delete ${u.name}?`, { yes: 'Delete', danger: true, detail: 'Their past jobs and hours stay. To only stop them signing in, turn off “Can sign in” instead. ' + COMES_BACK }))) return;
       await busy(el, async () => {
         await save({ t: 'users', id, del: true });
         closeSheet();
@@ -400,7 +421,9 @@ function userSheet(id, request = null) {
 function crewSheet(id) {
   const c = id ? db.crews.get(id) : null;
   const d = { name: c?.name || '', color: c?.color || COLORS[(db.crews.size + 2) % COLORS.length], members: [...(c?.members || [])] };
-  const s = { title: () => (c ? c.name : 'Add a crew') };
+  const newId = uid(); // kept between tries
+  const opened = structuredClone(d);
+  const s = { title: () => (c ? c.name : 'Add a crew'), track: () => d };
   s.render = () => html`<form class="form" data-form="noop">
     <label class="field"><span>Crew name</span><input name="name" value="${d.name}" maxlength="60" placeholder="Crew 1" data-in="f" autofocus></label>
     ${swatches('color', COLORS, d.color, 'Color')}
@@ -421,12 +444,15 @@ function crewSheet(id) {
     },
     save: (el) => busy(el, async () => {
       if (!d.name.trim()) throw new Error('Give the crew a name.');
-      await save({ t: 'crews', id: id || uid(), new: !id, set: { name: d.name, color: d.color, members: d.members } });
+      if (c) {
+        const edit = changes(opened, d, c);
+        if (Object.keys(edit.set).length && !await saveEdits({ t: 'crews', id, ...edit })) return;
+      } else await save({ t: 'crews', id: newId, new: true, set: { ...d } });
       closeSheet();
       toast('Crew saved.');
     }),
     delete: async (el) => {
-      if (!(await confirmBox(`Delete ${c.name}?`, { yes: 'Delete', danger: true, detail: 'The people stay on the team.' }))) return;
+      if (!(await confirmBox(`Delete ${c.name}?`, { yes: 'Delete', danger: true, detail: 'The people stay on the team. ' + COMES_BACK }))) return;
       await busy(el, async () => {
         await save({ t: 'crews', id, del: true });
         closeSheet();
@@ -453,7 +479,9 @@ function serviceSheet(id) {
   const sv = id ? db.services.get(id) : null;
   const used = new Set(services().map((x) => x.color));
   const d = { name: sv?.name || '', color: sv?.color || SERVICE_COLORS.find((c) => !used.has(c)) || SERVICE_COLORS[0] };
-  const s = { title: () => (sv ? 'Edit service' : 'Add a service') };
+  const newId = uid(); // kept between tries
+  const opened = { ...d };
+  const s = { title: () => (sv ? 'Edit service' : 'Add a service'), track: () => d };
   s.render = () => html`<form class="form" data-form="noop">
     <label class="field"><span>Name</span><input name="name" value="${d.name}" maxlength="60" placeholder="Stump grinding" data-in="f" autofocus></label>
     ${swatches('color', SERVICE_COLORS, d.color, 'Color')}
@@ -466,13 +494,16 @@ function serviceSheet(id) {
   s.on = {
     save: (el) => busy(el, async () => {
       if (!d.name.trim()) throw new Error('Give the service a name.');
-      await save({ t: 'services', id: id || uid(), new: !id, set: { name: d.name, color: d.color, sort: sv ? sv.sort : services().length } });
+      if (sv) {
+        const edit = changes(opened, d, sv);
+        if (Object.keys(edit.set).length && !await saveEdits({ t: 'services', id, ...edit })) return;
+      } else await save({ t: 'services', id: newId, new: true, set: { ...d, sort: services().length } });
       closeSheet();
       toast('Service saved.');
     }),
     delete: async (el) => {
       const n = [...db.jobs.values()].filter((j) => j.service_id === id).length;
-      if (!(await confirmBox(`Delete ${sv.name}?`, { yes: 'Delete', danger: true, detail: n ? `${plural(n, 'job')} will show as “Other”.` : '' }))) return;
+      if (!(await confirmBox(`Delete ${sv.name}?`, { yes: 'Delete', danger: true, detail: (n ? `${plural(n, 'job')} will show as “Other”. ` : '') + COMES_BACK }))) return;
       await busy(el, async () => {
         await save({ t: 'services', id, del: true });
         closeSheet();
@@ -493,9 +524,11 @@ function dataTab() {
       <button type="button" class="btn" data-act="export-csv" data-v="invoices">${ic('invoice', 18)}<span>Invoices</span></button>
     </div>
   </section>
+  ${printAllPanel()}
   <section class="panel narrow">
     <header class="panel-head"><h2>${secIcon('database', 'gray')}Full backup</h2></header>
     <p class="muted">The ZIP includes records, photos and thumbnails. Passwords are excluded. Store it securely. For large backups use desktop Chrome or Edge.</p>
     <div class="backup-actions"><button type="button" class="btn primary" data-act="backup">${ic('download', 18)}<span>Save ZIP with photos</span></button> <a class="btn" href="/api/export" download>Records only (JSON)</a></div>
-  </section>`;
+  </section>
+  ${recoverPanels()}`;
 }

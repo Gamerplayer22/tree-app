@@ -1,12 +1,13 @@
 import { shiftMs } from '../shifts.js';
 // Stats (owner and supervisors): money, work done, and everyone's hours.
-import {
+import { uid,
   html, raw, today, addDays, addMonths, parseDay, iso, fmtDay, money, fmtHours, pad, fmtClock, plural,
 } from '../util.js';
 import { moneyBook, sumRows } from '../moneyBook.js';
 import { renderMoneyMap, expenseSheet } from './moneyMap.js';
 import { db, isOwner, save, services, team, clientName, changed, userName, isOffice } from '../store.js';
-import { ic, openSheet, closeSheet, busy, toast, confirmBox, empty, avatar } from '../ui.js';
+import { changes, saveEdits } from '../edits.js';
+import { ic, openSheet, closeSheet, busy, toast, confirmBox, COMES_BACK, empty, avatar } from '../ui.js';
 
 const TABS = [['map', 'Money Map'], ['money', 'Invoices'], ['work', 'Work'], ['hours', 'Hours']];
 let detail = '';
@@ -256,7 +257,9 @@ function timeSheet(id, personId = '') {
     end: t?.end ? hm(t.end) : t ? '' : '15:30',
     note: t?.note || '',
   };
-  const s = { title: () => (t ? 'Fix a shift' : 'Add time') };
+  const opened = { ...d }; // to send only what gets changed, so a clock-out meanwhile stays
+  const newId = uid(); // kept between tries
+  const s = { title: () => (t ? 'Fix a shift' : 'Add time'), track: () => d };
   s.render = () => html`<form class="form" data-form="noop">
     <label class="field"><span>Who</span><select name="user_id" data-in="f"${raw(t ? ' disabled' : '')}>${team().map((u) => html`<option value="${u.id}"${raw(u.id === d.user_id ? ' selected' : '')}>${u.name}</option>`)}</select></label>
     <div class="grid3">
@@ -273,16 +276,23 @@ function timeSheet(id, personId = '') {
   s.input = { f: (el) => { d[el.name] = el.value; } };
   s.on = {
     save: (el) => busy(el, async () => {
-      const start = new Date(`${d.day}T${d.start || '00:00'}`).getTime();
-      let end = d.end ? new Date(`${d.day}T${d.end}`).getTime() : null;
-      if (end != null && end <= start) end = new Date(`${addDays(d.day, 1)}T${d.end}`).getTime();
-      if (!Number.isFinite(start)) throw new Error('Pick a day and a start time.');
-      await save(t ? { t: 'times', id, set: { start, end, note: d.note } } : { t: 'times', new: true, set: { user_id: d.user_id, start, end, note: d.note } });
+      const shift = (x) => {
+        const start = new Date(`${x.day}T${x.start || '00:00'}`).getTime();
+        let end = x.end ? new Date(`${x.day}T${x.end}`).getTime() : null;
+        if (end != null && end <= start) end = new Date(`${addDays(x.day, 1)}T${x.end}`).getTime();
+        return { start, end, note: x.note };
+      };
+      const set = shift(d);
+      if (!Number.isFinite(set.start)) throw new Error('Pick a day and a start time.');
+      if (t) {
+        const edit = changes(shift(opened), set, t);
+        if (Object.keys(edit.set).length && !await saveEdits({ t: 'times', id, ...edit })) return;
+      } else await save({ t: 'times', id: newId, new: true, set: { user_id: d.user_id, ...set } });
       closeSheet();
       toast('Shift saved.');
     }),
     delete: async (el) => {
-      if (!(await confirmBox('Delete this shift?', { yes: 'Delete', danger: true }))) return;
+      if (!(await confirmBox('Delete this shift?', { yes: 'Delete', danger: true, detail: COMES_BACK }))) return;
       await busy(el, async () => {
         await save({ t: 'times', id, del: true });
         closeSheet();

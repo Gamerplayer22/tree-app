@@ -3,7 +3,7 @@
 // a few hundred KB), so they're quick to send even on a weak signal.
 import { html, fmtDate, iso } from './util.js';
 import { db, state, isOffice, uploadPhoto, save, changed, userName, clientName } from './store.js';
-import { ic, toast, fail, confirmBox } from './ui.js';
+import { ic, toast, fail, confirmBox, COMES_BACK } from './ui.js';
 
 const uploading = new Map(); // ownerId → pictures still on their way
 
@@ -114,7 +114,7 @@ export function openViewer(ids, start = 0) {
     else if (v === 'prev') go(-1);
     else if (v === 'next') go(1);
     else if (v === 'del') {
-      if (!(await confirmBox('Delete this photo?', { yes: 'Delete', danger: true }))) return;
+      if (!(await confirmBox('Delete this photo?', { yes: 'Delete', danger: true, detail: COMES_BACK }))) return;
       try {
         await save({ t: 'photos', id: ids[i], del: true });
         ids.splice(i, 1);

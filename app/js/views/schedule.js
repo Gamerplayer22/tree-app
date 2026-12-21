@@ -1,9 +1,10 @@
 // Schedule: the week (who goes where each day) or the whole month at once.
 // The office can drag a job to another day; anyone can open a job to see it.
+import { update } from '../edits.js';
 import {
   html, raw, today, addDays, addMonths, weekStart, parseDay, iso, fmtDay, fmtTime, relDay, plural,
 } from '../util.js';
-import { db, state, save, isOffice, isLead, jobsOn, team, clientName, changed, placeOfJob, userName } from '../store.js';
+import { db, state, isOffice, isLead, jobsOn, team, clientName, changed, placeOfJob, userName } from '../store.js';
 import { firstOverlap, overlapMessage } from '../visits.js';
 import { confirmBox, svcDot, people, jobLabel, empty, ic, toast, fail } from '../ui.js';
 
@@ -269,8 +270,7 @@ async function onDrop(e) {
     detail: overlapMessage(hit, userName, clientName), yes: 'Move anyway', no: 'Keep original day'
   })) return;
   try {
-    await save({ t: 'jobs', id, set });
-    toast(day ? `Moved to ${relDay(day)}.` : 'Moved back to “To schedule”.');
+    if (await update('jobs', id, set)) toast(day ? `Moved to ${relDay(day)}.` : 'Moved back to “To schedule”.');
   } catch (err) {
     fail(err);
   }

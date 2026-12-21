@@ -1,8 +1,9 @@
 // Map: every client house, colored by where its work stands (or by service),
 // with a list of what's in view beside it.
+import { saveEdits } from '../edits.js';
 import { html, raw, placeLine, mapsLink, relDay, clientSearch, plural } from '../util.js';
-import {
-  db, isOffice, services, placeStage, placeServices, jobsOf, save, changed, clientName, placeOfJob,
+import { shop,
+  db, isOffice, services, placeStage, placeServices, jobsOf, changed, clientName, placeOfJob,
 } from '../store.js';
 import { STAGE, jobLabel, svcDot, ic, openSheet, closeSheet, busy, toast } from '../ui.js';
 import { MiniMap, lngX, latY } from '../minimap.js';
@@ -106,6 +107,7 @@ export default {
           <button type="button" class="icon-btn map-zoom" data-act="zoom" data-v="1" aria-label="Zoom in">${ic('plus', 20)}</button>
           <button type="button" class="icon-btn map-zoom" data-act="zoom" data-v="-1" aria-label="Zoom out">${ic('minus', 20)}</button>
           <button type="button" class="icon-btn" data-act="fit" aria-label="Show all houses">${ic('map', 20)}</button>
+          ${shop()?.lat != null ? html`<button type="button" class="icon-btn" data-act="to-shop" aria-label="Show the shop" title="Show the shop">${ic('building', 20)}</button>` : ''}
           <button type="button" class="icon-btn" data-act="locate" aria-label="Where am I">${ic('locate', 20)}</button>
         </div>
         <button type="button" class="layer-btn" data-act="layer" data-v="${ui.layer === 'map' ? 'sat' : 'map'}">${ic(ui.layer === 'map' ? 'satellite' : 'map', 18)}<span>${ui.layer === 'map' ? 'Satellite' : 'Streets'}</span></button>
@@ -169,6 +171,8 @@ export default {
     } else {
       map.setPoints(colored(shown(allPoints())));
     }
+    const base = shop();
+    map.shop = base?.lat != null ? { x: lngX(base.lng), y: latY(base.lat) } : null;
     map.select(ui.sel);
     renderPopup();
   },
@@ -224,6 +228,7 @@ export default {
       const pts = shown(allPoints());
       if (pts.length) map?.fit(pts);
     },
+    'to-shop': () => map?.flyTo(shop().lat, shop().lng, Math.max(map.z, 15)),
     locate: (el) => {
       if (!navigator.geolocation) return toast('This device can’t share its location.');
       el.disabled = true;
@@ -332,19 +337,25 @@ function placePopup() {
 }
 
 // ---- set a house's spot by tapping the map (when the address can't be found) ----
-export function pickLocation(place) {
+// `onSave(spot)` is for a spot that isn't a client's address, like the shop.
+export function pickLocation(place, { onSave, what = 'house' } = {}) {
   if (!place) return;
   let mini = null;
   let chosen = place.lat != null ? { lat: place.lat, lng: place.lng } : null;
-  const s = { title: () => 'Set on map', wide: true };
-  s.render = () => html`<p>Tap the house on the map. Zoom in close for the best spot.</p>
+  let placed = ''; // read out by screen readers after each new spot
+  const s = { title: () => 'Set on map', wide: true, track: () => chosen };
+  s.render = () => html`<p>Tap the ${what} on the map. Zoom in close for the best spot.</p>
     <p class="muted">${placeLine(place) || clientName(place.client_id)}</p>
-    <div class="pick-map" data-keep id="pick-map"></div>`;
+    <div class="pick-map" data-keep id="pick-map"></div>
+    <p class="muted small pick-keys" id="pick-keys">Keyboard: arrow keys move the map (hold Shift for small steps), + and − zoom, Enter puts the pin at the cross.</p>
+    <p class="sr" role="status">${placed}</p>`;
   s.foot = () => html`<button class="btn" type="button" data-act="close-sheet">Cancel</button>
     <button class="btn primary" type="button" data-act="save-spot"${raw(chosen ? '' : ' disabled')}>Save spot</button>`;
   s.on = {
     'save-spot': (el) => busy(el, async () => {
-      await save({ t: 'places', id: place.id, set: { lat: Math.round(chosen.lat * 1e6) / 1e6, lng: Math.round(chosen.lng * 1e6) / 1e6 } });
+      const spot = { lat: Math.round(chosen.lat * 1e6) / 1e6, lng: Math.round(chosen.lng * 1e6) / 1e6 };
+      if (onSave) await onSave(spot);
+      else if (!await saveEdits({ t: 'places', id: place.id, set: spot, was: { lat: place.lat ?? null, lng: place.lng ?? null } })) return;
       closeSheet();
       toast('Saved. It’s on the map now.');
     }),
@@ -356,19 +367,20 @@ export function pickLocation(place) {
     if (!host) return;
     const others = [...db.places.values()].filter((p) => p.lat != null);
     const mark = () => mini.setPoints(chosen ? [{ id: 'spot', x: lngX(chosen.lng), y: latY(chosen.lat), color: '#d93a3a' }] : []);
+    const choose = (spot) => {
+      chosen = spot;
+      placed = `Pin placed at ${spot.lat.toFixed(5)}, ${spot.lng.toFixed(5)}.`;
+      mark();
+      s.update();
+    };
     mini = new MiniMap(host, {
       layer: 'sat',
-      onTap: (ll) => {
-        chosen = ll;
-        mark();
-        s.update();
-      },
-      onPick: (hits, sx, sy) => {
-        chosen = mini.toLatLng(sx, sy);
-        mark();
-        s.update();
-      },
+      onTap: choose,
+      onEnter: choose,
+      onPick: (hits, sx, sy) => choose(mini.toLatLng(sx, sy)),
     });
+    host.setAttribute('aria-label', `Map for choosing the ${what}`);
+    host.setAttribute('aria-describedby', 'pick-keys');
     if (chosen) mini.setView({ cx: lngX(chosen.lng), cy: latY(chosen.lat), z: 18 });
     else if (others.length) mini.fit(others.map((p) => ({ x: lngX(p.lng), y: latY(p.lat) })), { maxZoom: 13 });
     mark();

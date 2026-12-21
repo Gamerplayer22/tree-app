@@ -1,4 +1,5 @@
 // Clients: a fast searchable list beside the selected client's record.
+import { changes, saveEdits, update } from '../edits.js';
 import {
   docNo,
   html, raw, uid, clientSearch, relDay, fmtDay, money, placeLine, placeFull, mapsLink, phoneLink, plural,
@@ -8,7 +9,7 @@ import {
  isLead,
 } from '../store.js';
 import {
-  openSheet, closeSheet, busy, toast, confirmBox, stageDot, svcDot, jobLabel, empty, ic, STAGE, go, secIcon,
+  openSheet, closeSheet, busy, toast, confirmBox, COMES_BACK, stageDot, svcDot, jobLabel, empty, ic, STAGE, go, secIcon,
 } from '../ui.js';
 import { geocode } from '../geo.js';
 import { photoGrid } from '../photos.js';
@@ -55,8 +56,7 @@ export default {
       const place = db.places.get(el.dataset.id);
       const hit = await geocode(place);
       if (!hit) return toast('Couldn’t find that address. Use “Set on map” instead.', { kind: 'bad' });
-      await save({ t: 'places', id: place.id, set: hit });
-      toast('Found it. It’s on the map now.');
+      if (await update('places', place.id, hit)) toast('Found it. It’s on the map now.');
     }),
     'pin-place': async (el) => {
       const { pickLocation } = await import('./map.js');
@@ -249,7 +249,9 @@ export function clientSheet(id, { name = '', onSaved } = {}) {
   const d = c
     ? { name: c.name, phone: c.phone, email: c.email, notes: c.notes, tags: [...(c.tags || [])], status: c.status, ...pickPlace(place) }
     : { name, phone: '', email: '', notes: '', tags: [], status: 'active', address: '', ...commonPlace(), zip: '', pnotes: '' };
-  const s = { title: () => (id ? 'Edit client' : 'New client') };
+  const start = { ...d, tags: [...d.tags] }; // to send only what gets changed
+  const newIds = { client: uid(), place: uid() }; // kept between tries, so a retry can't add them twice
+  const s = { title: () => (id ? 'Edit client' : 'New client'), track: () => d };
   s.render = () => html`<form class="form" data-form="save" autocomplete="off">
     <label class="field"><span>Name</span><input name="name" value="${d.name}" required maxlength="200" data-in="f" autofocus></label>
     <div class="grid2">
@@ -286,19 +288,28 @@ export function clientSheet(id, { name = '', onSaved } = {}) {
       toast('Add the client’s name.', { kind: 'bad' });
       return;
     }
-    const clientId = id || uid();
-    const ops = [{ t: 'clients', id: clientId, new: !id, set: { name: d.name, phone: d.phone, email: d.email, notes: d.notes, tags: d.tags, status: d.status } }];
-    const addr = { address: d.address, city: d.city, state: d.state, zip: d.zip, notes: d.pnotes };
+    const clientId = id || newIds.client;
+    const details = (x) => ({ name: x.name.trim(), phone: x.phone, email: x.email, notes: x.notes, tags: x.tags, status: x.status });
+    const ops = [];
+    if (!id) ops.push({ t: 'clients', id: clientId, new: true, set: details(d) });
+    else {
+      const edit = changes(details(start), details(d));
+      if (Object.keys(edit.set).length) ops.push({ t: 'clients', id, ...edit });
+    }
+    const addr = placeSet(d);
     const hasAddr = d.address.trim() || d.pnotes.trim();
-    const moved = !place || ['address', 'city', 'state', 'zip'].some((k) => (place[k] || '') !== addr[k].trim());
+    const moved = !place || movedFrom(start, d);
     let placeId = place?.id;
-    if (place) ops.push({ t: 'places', id: place.id, set: moved ? { ...addr, lat: null, lng: null } : addr });
-    else if (hasAddr) {
-      placeId = uid();
+    if (place) {
+      const edit = changes(placeSet(start), addr);
+      if (moved) Object.assign(edit.set, { lat: null, lng: null });
+      if (Object.keys(edit.set).length) ops.push({ t: 'places', id: place.id, ...edit });
+    } else if (hasAddr) {
+      placeId = newIds.place;
       ops.push({ t: 'places', id: placeId, new: true, set: { client_id: clientId, ...addr } });
     }
-    await save(ops);
-    closeSheet();
+    if (ops.length && !await saveEdits(ops)) return;
+    if (!onSaved) closeSheet(); // onSaved opens the next sheet in its place
     toast(id ? 'Client saved.' : 'Client added.');
     if (onSaved) onSaved(clientId);
     else if (!id) go(`#/clients/${clientId}`);
@@ -314,7 +325,7 @@ export function clientSheet(id, { name = '', onSaved } = {}) {
     save: submit,
     delete: async (el) => {
       if (invoicesOf(id).length) return toast('This client has invoices, so it can’t be deleted. Mark them inactive instead.', { kind: 'bad', ms: 6000 });
-      if (!(await confirmBox(`Delete ${c.name}?`, { yes: 'Delete', danger: true, detail: `Their ${plural(jobsOf(id).length, 'job')} and addresses go too. This can’t be undone.` }))) return;
+      if (!(await confirmBox(`Delete ${c.name}?`, { yes: 'Delete', danger: true, detail: `Their ${plural(jobsOf(id).length, 'job')} and addresses go too. ${COMES_BACK}` }))) return;
       await busy(el, async () => {
         await save({ t: 'clients', id, del: true });
         closeSheet();
@@ -327,12 +338,17 @@ export function clientSheet(id, { name = '', onSaved } = {}) {
   return s;
 }
 
+const placeSet = (d) => ({ address: d.address.trim(), city: d.city.trim(), state: d.state.trim(), zip: d.zip.trim(), notes: d.pnotes });
+const movedFrom = (was, d) => ['address', 'city', 'state', 'zip'].some((k) => was[k].trim() !== d[k].trim());
 const pickPlace = (p) => ({ address: p?.address || '', city: p?.city || '', state: p?.state || '', zip: p?.zip || '', pnotes: p?.notes || '' });
 
 async function locate(placeId) {
-  const hit = await geocode(db.places.get(placeId));
+  const at = db.places.get(placeId);
+  const hit = await geocode(at);
   if (hit) {
-    await save({ t: 'places', id: placeId, set: hit }).catch(() => {});
+    // Someone may have set the spot by hand, or changed the address, while it was looked up: theirs stays.
+    const { address, city, state: st, zip } = at;
+    await save({ t: 'places', id: placeId, set: { ...hit, address, city, state: st, zip }, was: { lat: null, lng: null, address, city, state: st, zip } }).catch(() => {});
   } else {
     toast('Couldn’t find that address on the map. Open the client and use “Set on map”.', { ms: 6000 });
   }
@@ -342,7 +358,9 @@ async function locate(placeId) {
 function placeSheet(clientId, placeId) {
   const p = placeId ? db.places.get(placeId) : null;
   const d = p ? pickPlace(p) : { address: '', ...commonPlace(), zip: '', pnotes: '' };
-  const s = { title: () => (p ? 'Edit address' : 'Add an address') };
+  const start = { ...d }; // to send only what gets changed
+  const newId = uid(); // kept between tries
+  const s = { title: () => (p ? 'Edit address' : 'Add an address'), track: () => d };
   s.render = () => html`<form class="form" data-form="save" autocomplete="off">
     <label class="field"><span>Street</span><input name="address" value="${d.address}" maxlength="200" data-in="f" autofocus></label>
     <div class="grid3">
@@ -357,10 +375,14 @@ function placeSheet(clientId, placeId) {
     <button class="btn primary" type="button" data-act="save">Save</button>`;
   s.input = { f: (el) => { d[el.name] = el.value; } };
   const submit = (el) => busy(el, async () => {
-    const set = { address: d.address, city: d.city, state: d.state, zip: d.zip, notes: d.pnotes };
-    const moved = !p || ['address', 'city', 'state', 'zip'].some((k) => (p[k] || '') !== set[k].trim());
-    const pid = p?.id || uid();
-    await save(p ? { t: 'places', id: pid, set: moved ? { ...set, lat: null, lng: null } : set } : { t: 'places', id: pid, new: true, set: { client_id: clientId, ...set } });
+    const set = placeSet(d);
+    const moved = !p || movedFrom(start, d);
+    const pid = p?.id || newId;
+    if (p) {
+      const edit = changes(placeSet(start), set);
+      if (moved) Object.assign(edit.set, { lat: null, lng: null });
+      if (Object.keys(edit.set).length && !await saveEdits({ t: 'places', id: pid, ...edit })) return;
+    } else await save({ t: 'places', id: pid, new: true, set: { client_id: clientId, ...set } });
     closeSheet();
     toast('Address saved.');
     if (moved && d.address.trim()) locate(pid);
@@ -368,7 +390,7 @@ function placeSheet(clientId, placeId) {
   s.on = {
     save: submit,
     delete: async (el) => {
-      if (!(await confirmBox('Remove this address?', { yes: 'Remove', danger: true }))) return;
+      if (!(await confirmBox('Remove this address?', { yes: 'Remove', danger: true, detail: COMES_BACK }))) return;
       await busy(el, async () => {
         await save({ t: 'places', id: p.id, del: true });
         closeSheet();

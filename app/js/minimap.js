@@ -27,12 +27,14 @@ const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matche
 
 export class MiniMap {
   // points: [{ id, x, y, color, colors? }] in map units (lngX / latY)
-  constructor(el, { lat = 39.5, lng = -98.35, zoom = 4, layer = 'map', onPick, onTap, onMove, onRender } = {}) {
-    Object.assign(this, { el, z: zoom, cx: lngX(lng), cy: latY(lat), onPick, onTap, onMove, onRender });
+  constructor(el, { lat = 39.5, lng = -98.35, zoom = 4, layer = 'map', onPick, onTap, onEnter, onMove, onRender } = {}) {
+    // onEnter: Enter or Space on the map gives the spot in its middle (the keyboard's "tap here").
+    Object.assign(this, { el, z: zoom, cx: lngX(lng), cy: latY(lat), onPick, onTap, onEnter, onMove, onRender });
     this.points = [];
     this.drawn = [];
     this.sel = null;
     this.me = null;
+    this.shop = null; // { x, y }: drawn as a small house, on top of the pins
     this.tiles = new Map();
     this.ptrs = new Map();
     this.frame = 0;
@@ -237,6 +239,22 @@ export class MiniMap {
     if (selected) {
       this.pin(selected[0], selected[1], selected[2], r + 3, true);
       this.drawn.push(selected);
+    }
+    if (this.shop) {
+      const x = Math.round(this.shop.x * W - ox);
+      const y = Math.round(this.shop.y * W - oy);
+      ctx.beginPath();
+      ctx.arc(x, y, 13, 0, Math.PI * 2);
+      ctx.fillStyle = '#103d35';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+      ctx.beginPath();
+      for (const [i, [dx, dy]] of [[0, -7], [7, -1], [4.5, -1], [4.5, 6], [-4.5, 6], [-4.5, -1], [-7, -1]].entries()) ctx[i ? 'lineTo' : 'moveTo'](x + dx, y + dy);
+      ctx.closePath();
+      ctx.fillStyle = '#fff';
+      ctx.fill();
     }
     if (this.me) {
       const x = this.me.x * W - ox;
@@ -518,10 +536,12 @@ export class MiniMap {
     }, { passive: false });
     el.addEventListener('keydown', (e) => {
       const k = e.key;
-      if (k === 'ArrowLeft') this.panBy(90, 0);
-      else if (k === 'ArrowRight') this.panBy(-90, 0);
-      else if (k === 'ArrowUp') this.panBy(0, 90);
-      else if (k === 'ArrowDown') this.panBy(0, -90);
+      const step = e.shiftKey ? 10 : 90; // Shift for small steps
+      if (k === 'ArrowLeft') this.panBy(step, 0);
+      else if (k === 'ArrowRight') this.panBy(-step, 0);
+      else if (k === 'ArrowUp') this.panBy(0, step);
+      else if (k === 'ArrowDown') this.panBy(0, -step);
+      else if ((k === 'Enter' || k === ' ') && this.onEnter) this.onEnter(this.toLatLng(this.w / 2, this.h / 2));
       else if (k === '+' || k === '=') this.zoomBy(1);
       else if (k === '-' || k === '_') this.zoomBy(-1);
       else return;
