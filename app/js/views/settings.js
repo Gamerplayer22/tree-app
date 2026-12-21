@@ -1,16 +1,16 @@
 // Settings: your account, and (owner) company details, team, crews, services,
-// importing from CanopyPin, and backups.
+// importing from the old app (dataImport.js), exports and backups.
 import { html, raw, uid, plural, mapApp } from '../util.js';
 import { api } from '../api.js';
 import {
-  db, state, save, isOwner, isOffice, team, crews, services, changed, resync, sync, me,
+  db, state, save, isOwner, isOffice, team, crews, services, changed, sync, me,
 } from '../store.js';
+import { importPanel, importActs, importChanges } from './dataImport.js';
 import { ic, openSheet, closeSheet, busy, toast, confirmBox, avatar, roleName, fail, secIcon } from '../ui.js';
 
 const COLORS = ['#1e6a4b', '#257de0', '#c2569b', '#94601c', '#6a4ce2', '#0e7c86', '#b5482b', '#5f6b66', '#8a6d00', '#2f4858'];
 const SERVICE_COLORS = ['#94601c', '#c2569b', '#257de0', '#00b894', '#f2a600', '#6a4ce2', '#0e7c86', '#5f6b66'];
 const TABS = [['account', 'Your account', 'user'], ['company', 'Company', 'building', true], ['team', 'Team and crews', 'team', 'office'], ['services', 'Services', 'tag', true], ['data', 'Import and backup', 'database', true]];
-const imp = { file: null, plan: null, people: [], copyCompany: true, running: '', done: null, error: '' };
 
 const visibleTabs = () => TABS.filter(([, , , who]) => !who || (who === 'office' ? isOffice() : isOwner()));
 const currentTab = (p) => visibleTabs().find(([k]) => k === p.id);
@@ -94,11 +94,7 @@ export default {
     }),
     'pick-logo': () => document.getElementById('logo-file')?.click(),
     'clear-logo': (el) => busy(el, () => save({ t: 'settings', set: { logo: '' } })),
-    'run-import': (el) => busy(el, () => runImport()),
-    'reset-import': () => {
-      Object.assign(imp, { file: null, plan: null, people: [], running: '', done: null, error: '' });
-      changed();
-    },
+    ...importActs,
   },
   change: {
     'settings-tab': (el) => { location.hash = '#/settings/' + el.value; },
@@ -107,14 +103,7 @@ export default {
       toast('Directions app saved.', { ms: 1600 });
     },
     'logo-file': (el) => readLogo(el.files?.[0]),
-    'cp-file': (el) => readImport(el.files?.[0]),
-    'import-role': (el) => {
-      const person = imp.people.find((x) => x.id === el.dataset.id);
-      if (person) person.choice = el.value;
-    },
-    'copy-company': (el) => {
-      imp.copyCompany = el.checked;
-    },
+    ...importChanges,
   },
   forms: {
     me: (form) => busy(form.querySelector('[type=submit]'), async () => {
@@ -521,113 +510,8 @@ function serviceSheet(id) {
   return s;
 }
 
-// ---- import from CanopyPin, and backups ----
-async function readImport(file) {
-  if (!file) return;
-  imp.error = '';
-  imp.done = null;
-  try {
-    const { readBackup, peopleIn } = await import('./importer.js');
-    const plan = readBackup(await file.text());
-    imp.file = file.name;
-    imp.plan = plan;
-    imp.people = peopleIn(plan, me());
-  } catch (err) {
-    imp.error = err.message;
-    imp.plan = null;
-  }
-  changed();
-}
-
-async function runImport() {
-  imp.error = '';
-  try {
-    await importAll();
-  } catch (err) {
-    imp.error = `The import stopped: ${err.message} What came over so far is kept; importing the same file again finishes it.`;
-    imp.running = '';
-    changed();
-  }
-}
-
-async function importAll() {
-  const { convert } = await import('./importer.js');
-  const out = convert(imp.plan, { services: services(), people: imp.people, me: me() });
-  const order = [['users', 'people'], ['crews', 'crews'], ['clients', 'clients'], ['places', 'addresses'], ['jobs', 'jobs'], ['invoices', 'invoices'], ['receipts', 'payment entries'], ['expenses', 'expenses'], ['times', 'clocked shifts']];
-  const result = {};
-  for (const [t, label] of order) {
-    const rows = out[t];
-    result[label] = { imported: 0, skipped: 0 };
-    for (let i = 0; i < rows.length; i += 400) {
-      imp.running = `Importing ${label}… ${Math.min(i + 400, rows.length)} of ${rows.length}`;
-      changed();
-      const res = await api.post('import', { t, rows: rows.slice(i, i + 400) });
-      result[label].imported += res.imported;
-      result[label].skipped += res.skipped;
-    }
-  }
-  if (imp.copyCompany && Object.keys(out.settings).length) await api.post('import', { t: 'settings', rows: [out.settings] });
-  imp.running = 'Loading everything…';
-  changed();
-  await resync();
-  imp.running = '';
-  imp.done = { result, skipped: out.skipped, needPass: out.users.length };
-  changed();
-  toast('Import finished.');
-}
-
 function dataTab() {
-  const p = imp.plan;
-  let preview = '';
-  if (p) {
-    const d = p.data;
-    const live = (rows) => (rows || []).filter((r) => r && !r.deletedAt);
-    const props = live(d.properties);
-    const onMap = props.filter((x) => Number(x.address?.lat ?? x.lat)).length;
-    const open = live(d.jobs).filter((j) => !['invoiced', 'needs_invoice', 'completed', 'done', 'canceled', 'cancelled'].includes(j.status)).length;
-    preview = html`<div class="import-plan">
-      <p><b>${imp.file}</b>${p.company?.name ? html` from <b>${p.company.name}</b>` : ''}</p>
-      <ul class="plan-list">
-        <li><b>${live(d.clients).length}</b> clients, <b>${props.length}</b> addresses (${onMap} already on the map)</li>
-        <li><b>${live(d.jobs).length}</b> jobs (${open} still open), plus open estimates and new requests</li>
-        <li><b>${live(d.invoices).length}</b> invoices, totals kept to the cent</li>
-        <li><b>${live(d.expenses).length}</b> expenses, plus payment history</li>
-        <li><b>${live(d.timeEntries).length}</b> clocked shifts, <b>${live(d.crews).length}</b> crews</li>
-      </ul>
-      ${imp.people.length ? html`<h3>People</h3>
-        <p class="muted small">They’ll need a password before they can sign in (Team and crews → Edit).</p>
-        <table class="table"><tbody>${imp.people.map((x) => html`<tr><td><b>${x.name}</b> <span class="muted small">${x.oldRole || ''}</span></td>
-          <td><select data-change="import-role" data-id="${x.id}" aria-label="Role for ${x.name}">
-            ${[['me', 'This is me'], ['owner', 'Owner'], ['supervisor', 'Supervisor'], ['lead', 'Crew lead'], ['crew', 'Crew'], ['skip', 'Don’t import']].map(([v, l]) => html`<option value="${v}"${raw(v === x.choice ? ' selected' : '')}>${l}</option>`)}
-          </select></td></tr>`)}</tbody></table>` : ''}
-      <label class="check"><input type="checkbox" data-change="copy-company"${raw(imp.copyCompany ? ' checked' : '')}> Also copy company details (name, phone, address, tax, terms)</label>
-      <p class="muted small">Services are matched by their words: EAB, lawn, landscaping, treatments, and everything else goes to “${services().find((s) => /tree/i.test(s.name))?.name || services()[0]?.name || 'the first service'}”. Importing the same file again updates instead of duplicating.</p>
-      <div class="row-end">
-        <button class="btn" type="button" data-act="reset-import">Choose another file</button>
-        <button class="btn primary" type="button" data-act="run-import"${raw(imp.running ? ' disabled' : '')}>${ic('upload', 18)}<span>Import everything</span></button>
-      </div>
-      ${imp.running ? html`<p class="progress" role="status">${imp.running}</p>` : ''}
-      ${imp.error ? html`<p class="form-error" role="alert">${imp.error}</p>` : ''}
-    </div>`;
-  }
-  const done = imp.done;
-  return html`<section class="panel narrow">
-    <header class="panel-head"><h2>${secIcon('upload', 'violet')}Move your CanopyPin data here</h2></header>
-    ${done ? html`<div class="import-done">
-        <p><b>Done.</b> Here’s what came over:</p>
-        <ul class="plan-list">${Object.entries(done.result).map(([k, v]) => html`<li><b>${v.imported}</b> ${k}${v.skipped ? html` <span class="muted">(${v.skipped} skipped)</span>` : ''}</li>`)}</ul>
-        ${Object.keys(done.skipped).length ? html`<p class="muted small">Left out: ${Object.entries(done.skipped).map(([k, v]) => `${v} ${k}`).join(', ')}.</p>` : ''}
-        ${done.needPass ? html`<p>Next: give your team passwords in <a href="#/settings/team">Team and crews</a>.</p>` : ''}
-        <div class="row-end"><button class="btn" type="button" data-act="reset-import">Import another file</button></div>
-      </div>`
-      : html`<ol class="steps-list">
-        <li>In CanopyPin, open <b>Settings</b> and choose <b>Download full backup (.json)</b>.</li>
-        <li>Choose that file here. You’ll see what will come over before anything changes.</li>
-      </ol>
-      ${p ? '' : html`<label class="btn file-btn">${ic('upload', 18)}<span>Choose the backup file</span><input type="file" accept=".json,application/json" data-change="cp-file"></label>`}
-      ${imp.error && !p ? html`<p class="form-error" role="alert">${imp.error}</p>` : ''}
-      ${preview}`}
-  </section>
+  return html`${importPanel()}
   <section class="panel narrow">
     <header class="panel-head"><h2>${secIcon('download', 'green')}Export to a spreadsheet</h2></header>
     <p class="muted">CSV files open in Excel, Numbers or Google Sheets. Good for your accountant or a mailing list.</p>

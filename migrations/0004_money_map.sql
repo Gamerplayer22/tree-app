@@ -9,7 +9,7 @@ CREATE TABLE expenses (
   rev INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
 );
 
--- Imported CanopyPin transactions only. Tree App's own mark-paid action
+-- Imported payment history only. Tree App's own mark-paid action
 -- supplies any remaining settlement on the recorded payment date.
 CREATE TABLE receipts (
   id TEXT PRIMARY KEY, invoice_id TEXT, client_id TEXT, date TEXT,

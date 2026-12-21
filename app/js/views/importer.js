@@ -1,4 +1,4 @@
-// Turns a CanopyPin backup file (Settings → Download full backup) into this app's
+// Turns a full backup file from the old app (Settings → Download full backup) into Tree App's
 // records. Ids are kept, so importing the same file twice updates instead of duplicating.
 import { signedPayment } from '../balances.js';
 import { iso, totals } from '../util.js';
@@ -12,7 +12,7 @@ const RULES = [
   ['treatments', /phc|plant health|treatment|spray|inject|fertiliz|insect|disease|deep[- ]root|mite|fungicide|soil|dormant oil|growth regulator/],
 ];
 
-// Which of this app's services a CanopyPin job belongs to, from its words.
+// Which of Tree App's services an imported job belongs to, from its words.
 export function serviceMatcher(services) {
   const find = (re) => services.find((s) => re.test(s.name.toLowerCase()))?.id;
   const ids = {
@@ -60,10 +60,10 @@ export function readBackup(raw) {
   try {
     bundle = JSON.parse(raw);
   } catch {
-    throw new Error('That file isn’t a CanopyPin backup (it isn’t JSON).');
+    throw new Error('That file isn’t a backup file (it isn’t JSON).');
   }
   const data = bundle?.data || bundle;
-  if (!data || !Array.isArray(data.clients)) throw new Error('That file doesn’t look like a CanopyPin backup. In CanopyPin open Settings and choose “Download full backup”.');
+  if (!data || !Array.isArray(data.clients)) throw new Error('That file doesn’t look like a full backup. In your old app open Settings and choose “Download full backup”.');
   return { company: bundle.company || {}, data };
 }
 
@@ -216,7 +216,7 @@ export function convert({ company, data }, { services, people, me }) {
   }
   const jobIds = new Set(out.jobs.map((j) => j.id));
 
-  // CanopyPin may mirror payments on both an invoice and the payments ledger.
+  // The old app may mirror payments on both an invoice and the payments ledger.
   // Match one mirror per entry, preserving separate identical receipts.
   const mirrors = new Map(), ids = new Set(), byInvoice = new Map();
   function payment(p, inv, index) {
@@ -246,7 +246,7 @@ export function convert({ company, data }, { services, people, me }) {
       amount: e.amountCents != null ? Math.round(Number(e.amountCents)) : cents(e.amount), notes: text(e.notes) });
   }
 
-  // invoices: totals must match CanopyPin to the cent
+  // invoices: totals must match the backup to the cent
   const METHOD = { cash: 'Cash', check: 'Check', cheque: 'Check', card: 'Card', credit: 'Card', ach: 'Bank transfer', bank: 'Bank transfer', transfer: 'Bank transfer' };
   const taxExempt = new Set(live(data.clients).filter(c => c.taxExempt).map(c => c.id));
   for (const inv of live(data.invoices)) {

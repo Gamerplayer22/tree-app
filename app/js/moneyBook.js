@@ -1,4 +1,4 @@
-// CanopyPin v71 Money Map adapted to Tree App. All amounts are integer cents.
+// Tree App Money Map: open balances, billed, collected and cash flow. All amounts are integer cents.
 import { signedPayment, appliedAmounts, settlement, finalInvoice } from './balances.js';
 import { iso as localISODate, docNo, totals } from './util.js';
 

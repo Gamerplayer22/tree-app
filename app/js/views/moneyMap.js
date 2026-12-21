@@ -1,4 +1,4 @@
-// CanopyPin v71 charts, using Tree App dialogs, permissions and live records.
+// Tree App Money Map charts, using Tree App dialogs, permissions and live records.
 import { html, esc, money2 as money, today, uid, toCents, centsInput } from '../util.js';
 import { db, state, save, isOwner, isOffice } from '../store.js';
 import { openSheet, closeSheet, busy, toast, confirmBox } from '../ui.js';
@@ -308,7 +308,7 @@ function mountMoneyMap(host, book, options) {
       <p>Billed revenue uses the issue date of service and progress invoices, before sales tax. Deposit requests, drafts and voids are excluded. Billed revenue can differ from earned revenue.</p>
       <p>Collected uses the payment date, including tax and deposits received, less refunds. Applying an earlier deposit or writing off a balance adds no cash. Payments can relate to older invoices.</p>
       ${costs ? '<p>Net cash flow subtracts logged expenses and payment fees from collections. It covers only recorded costs in Tree App. Bank balances, unpaid vendor bills and unrecorded costs are outside this view.</p>' : ''}
-      <p>Payments without a date reduce the open balance but are excluded from period totals. Older CanopyPin imports may lack payment history. Review your backup before reimporting.</p>
+      <p>Payments without a date reduce the open balance but are excluded from period totals. Older imports may lack payment history. Review your backup before reimporting.</p>
       <p id="mm-compare"></p>
     </details>`;
   if (costs && !book.spending.length) {

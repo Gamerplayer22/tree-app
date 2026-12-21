@@ -65,7 +65,7 @@ test('cash follows settlement dates, service revenue excludes tax and deposits, 
   assert.equal(office.bins[0].b, 0);
 });
 
-test('CanopyPin preserves distinct equal payments, removes mirrors, and respects refunds', () => {
+test('Import preserves distinct equal payments, removes mirrors, and respects refunds', () => {
   const payment = { invoiceId: 'i', date: today, amountCents: 500, method: 'card', feeCents: 12 };
   const data = convert({ company: {}, data: {
     clients: [{ id: 'c', displayName: 'Test' }],

@@ -147,7 +147,7 @@ function list(selected) {
       })}
     </ul>
     ${found.length > ui.limit ? html`<button class="btn wide" type="button" data-act="more-rows">Show ${Math.min(PAGE, found.length - ui.limit)} more</button>` : ''}`
-    : empty(ui.q || ui.stage || ui.service ? 'No clients match.' : 'No clients yet.', ui.q ? 'Try fewer letters, or a street name.' : isOffice() && !clients().length ? 'Add your first client, or import from CanopyPin in Settings.' : '')}`;
+    : empty(ui.q || ui.stage || ui.service ? 'No clients match.' : 'No clients yet.', ui.q ? 'Try fewer letters, or a street name.' : isOffice() && !clients().length ? 'Add your first client, or import your old data in Settings.' : '')}`;
 }
 
 // ---- one client ----

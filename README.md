@@ -12,7 +12,7 @@ a username and password, as **owner**, **supervisor** or **crew**.
 | Map | Every house. Pins are red (request), orange (in process) or green (all good), or colored by service. Filter by service (Tree work, EAB injections, Lawn…). Street or satellite view, with a list of what's in view. |
 | Schedule | A week (who goes where each day) or the whole month at once. The office can drag a job to another day. |
 | Stats | Money invoiced and collected, work done by service, and everyone's hours. Office only. |
-| Settings | Your account. The owner also sets company details (printed on invoices), the team and crews, services, CanopyPin import and backups. |
+| Settings | Your account. The owner also sets company details (printed on invoices), the team and crews, services, data import, spreadsheet export and backups. |
 
 Who can do what:
 
@@ -95,9 +95,9 @@ Collections follow payment dates and include refunds. Only the owner can
 manage expenses, see fees and net cash flow, or export detail rows to CSV.
 Cash flow covers recorded entries only.
 
-## Move your CanopyPin data
+## Move your data from the old app
 
-1. In CanopyPin open **Settings** and choose **Download full backup (.json)**.
+1. In the old app open **Settings** and choose **Download full backup (.json)**.
 2. In this app (as the owner) open **Settings → Import and backup** and choose that file.
 3. Check the preview: who's who on the team, and whether to copy the company details. Then press **Import everything**.
 
@@ -168,4 +168,4 @@ photo. Keep a protected copy outside Cloudflare. JSON alone omits the images.
 For large exports use desktop Chrome or Edge. The ZIP is a data export, not
 a database restore. It excludes passwords and sessions. Keep D1 recovery
 available and test recovery on a separate database and bucket before launch.
-The CanopyPin importer is for the old app only.
+The importer reads only the old app's full backup (.json).
