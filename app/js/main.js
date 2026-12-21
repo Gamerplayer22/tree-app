@@ -107,6 +107,7 @@ function shell() {
     <header class="toolbar">
       <div class="toolbar-in">
         <a class="brand" href="#/"><span class="brand-mark">${raw(icon('tree', 30))}</span><span id="brand"></span></a>
+        <div id="mobile-heading"></div>
         <nav aria-label="Main">${navLinks('nav-link')}</nav>
         <div class="account" id="account"></div>
       </div>
@@ -133,6 +134,7 @@ function paintTop() {
   const v = current.view;
   morph(document.getElementById('account'), html`${shiftButton()}
     <a href="#/settings" aria-label="Your account" title="${state.me.name} · ${roleName(state.me.role)}">${avatar(state.me.id, 42)}</a>`);
+  morph(document.getElementById('mobile-heading'), v.mobileHeading?.(current.p) || '');
   const heading = !['home', 'map'].includes(current.name);
   morph(top, html`${state.offline ? html`<div class="offline" role="status">Offline · Changes can’t be saved. Reconnect and try again.</div>` : ''}
     ${heading ? html`<div class="page-heading"><h1>${current.name === 'clients' ? 'Clients' : v.title(current.p)}</h1>${v.actions?.(current.p) || ''}</div>` : ''}`);

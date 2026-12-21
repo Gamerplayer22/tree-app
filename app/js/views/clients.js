@@ -18,6 +18,13 @@ const PAGE = 60;
 
 export default {
   title: (p) => (p.id && db.clients.get(p.id) ? db.clients.get(p.id).name : 'Clients'),
+  mobileHeading: p => p.id ? '' : html`<h1>Clients</h1><span class="directory-count" data-keep aria-live="polite"></span>
+    ${isOffice() ? html`<button type="button" aria-label="New client" title="New client" data-act="new-client">${ic('addPerson', 25)}</button>` : ''}`,
+  after: el => {
+    const count = document.querySelector('.directory-count');
+    const total = el.querySelector('[data-found]')?.dataset.found;
+    if (count && total && count.textContent !== total) count.textContent = total;
+  },
   actions: () => (isOffice() ? html`<button class="btn primary" type="button" data-act="new-client">${ic('plus', 18)}<span>New client</span></button>` : ''),
   enter: () => {
     ui.limit = PAGE;
@@ -113,7 +120,7 @@ function list(selected) {
       <label class="search">${ic('search', 18)}
         <input type="search" placeholder="Search clients" aria-label="Search clients by name, address or phone" value="${ui.q}" data-in="q" autocomplete="off"></label>
       <button class="btn filter-toggle${active ? ' has-filter' : ''}" type="button" aria-expanded="${ui.filters}" aria-controls="stage-filters service-filters" data-act="toggle-filters">
-        ${ic('filter', 16)}Filters${active ? ' (' + active + ')' : ''}
+        ${ic('tune', 18)}Filters${active ? ' (' + active + ')' : ''}
       </button>
       <div id="stage-filters" class="chips" role="group" aria-label="Show">
         ${['request', 'process', 'good'].map((k) => html`<button type="button" class="chip" data-act="stage-filter" data-v="${k}" aria-pressed="${ui.stage === k}">
@@ -126,19 +133,20 @@ function list(selected) {
         </select>
         <label class="check"><input type="checkbox" data-change="inactive"${raw(ui.inactive ? ' checked' : '')}> Include inactive</label>
       </div>
-      <p class="muted small" aria-live="polite">${plural(found.length, 'client')}</p>
+      <p class="muted small" data-found="${found.length}" aria-live="polite">${plural(found.length, 'client')}</p>
     </div>
     ${found.length ? html`<div class="directory-head" aria-hidden="true"><span>Client</span><span>Phone</span><span>Services</span><span>Status</span></div><ul class="client-list">
       ${found.slice(0, ui.limit).map((c) => {
         const place = placesOf(c.id)[0];
         const svc = [...clientServices(c.id)];
+        const tel = phoneLink(c.phone);
         return html`<li data-key="${c.id}"><a class="client-row" href="#/clients/${c.id}"${raw(c.id === selected ? ' aria-current="true"' : '')}>
           <span class="client-monogram">${monogram(c)}</span>
           <span class="grow"><b>${c.name}</b><span class="muted">${placeLine(place) || c.phone || ''}</span></span>
           <span class="dir-phone">${c.phone || '—'}</span>
           <span class="dir-service">${svc.length ? svcDot(svc[0], true) : '—'}${svc.length > 1 ? html`<small>+${svc.length - 1}</small>` : ''}</span>
           <span class="dir-status">${stageDot(clientStage(c.id))}</span>${ic('right', 17)}
-        </a></li>`;
+        </a>${tel ? html`<a class="directory-call" href="${tel}" aria-label="Call ${c.name}">${ic('phone', 19)}</a>` : ''}</li>`;
       })}
     </ul>
     ${found.length > ui.limit ? html`<button class="btn wide" type="button" data-act="more-rows">Show ${Math.min(PAGE, found.length - ui.limit)} more</button>` : ''}`
