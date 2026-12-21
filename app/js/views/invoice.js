@@ -148,9 +148,9 @@ function editForm(s) {
       ${d.items.length ? html`<div class="item-rows">
         <div class="item-head" aria-hidden="true"><span>Description</span><span>Qty</span><span>Price</span><span></span></div>
         ${d.items.map((it, i) => html`<div class="item-row">
-          <input id="inv-d-${i}" aria-label="Description" value="${it.d}" data-in="item" data-i="${i}" data-k="d" maxlength="300">
-          <input aria-label="Quantity" type="number" inputmode="decimal" step="any" min="0" value="${it.q}" data-in="item" data-i="${i}" data-k="q">
-          <input aria-label="Price each in dollars" inputmode="decimal" value="${centsInput(it.p)}" placeholder="0" data-in="item" data-i="${i}" data-k="p">
+          <label class="item-field"><span>Description</span><input id="inv-d-${i}" aria-label="Description" value="${it.d}" data-in="item" data-i="${i}" data-k="d" maxlength="300"></label>
+          <label class="item-field"><span>Quantity</span><input aria-label="Quantity" type="number" inputmode="decimal" step="any" min="0" value="${it.q}" data-in="item" data-i="${i}" data-k="q"></label>
+          <label class="item-field"><span>Price each ($)</span><input aria-label="Price each in dollars" inputmode="decimal" value="${centsInput(it.p)}" placeholder="0" data-in="item" data-i="${i}" data-k="p"></label>
           <button type="button" class="icon-btn" data-act="remove-item" data-i="${i}" aria-label="Remove line">${ic('x', 18)}</button>
         </div>`)}
       </div>` : ''}

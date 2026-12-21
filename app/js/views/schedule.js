@@ -9,7 +9,8 @@ import { svcDot, people, jobLabel, empty, ic, toast, fail } from '../ui.js';
 const ui = { mode: 'week', d: today(), who: null, day: null, pool: false };
 
 function who() {
-  if (ui.who == null) ui.who = isOffice() ? '' : 'me';
+  if (!isOffice()) return 'me';
+  if (ui.who == null) ui.who = '';
   return ui.who;
 }
 
@@ -28,11 +29,11 @@ function toSchedule() {
 
 export default {
   title: () => 'Schedule',
-  actions: () => (isOffice() ? html`<button class="btn primary" type="button" data-act="new-job" data-date="${ui.mode === 'week' && ui.d >= today() ? ui.d : today()}">${ic('plus', 18)}<span>New job</span></button>` : ''),
+  actions: () => (isOffice() ? html`<button class="btn primary" type="button" data-act="new-job" data-date="${ui.mode === 'week' ? ui.d : ui.day || today()}">${ic('plus', 18)}<span>New job</span></button>` : ''),
   enter: (p) => {
-    ui.jump = true;
-    if (p.q.d) ui.d = p.q.d;
+    if (p.q.d && /^\d{4}-\d{2}-\d{2}$/.test(p.q.d)) ui.d = p.q.d;
     if (p.q.view === 'month' || p.q.view === 'week') ui.mode = p.q.view;
+    if (ui.mode === 'week') ui.day = null;
     document.addEventListener('dragstart', onDragStart);
     document.addEventListener('dragover', onDragOver);
     document.addEventListener('dragleave', onDragLeave);
@@ -60,11 +61,11 @@ export default {
           <button type="button" class="icon-btn" data-act="step" data-v="1" aria-label="Forward">${ic('right', 20)}</button>
         </div>
         <h2 class="sched-title">${rangeTitle()}</h2>
-        <select aria-label="Whose jobs" data-change="who">
+        ${isOffice() ? html`<select aria-label="Whose jobs" data-change="who">
           <option value=""${raw(who() === '' ? ' selected' : '')}>Everyone</option>
           <option value="me"${raw(who() === 'me' ? ' selected' : '')}>Just me</option>
           ${team().filter((u) => u.id !== state.me.id).map((u) => html`<option value="${u.id}"${raw(who() === u.id ? ' selected' : '')}>${u.name}</option>`)}
-        </select>
+        </select>` : ''}
         ${pool.length ? html`<button type="button" class="btn sm" data-act="pool" aria-expanded="${ui.pool}">${ic('calplus', 16)}<span>To schedule</span> <span class="count">${pool.length}</span></button>` : ''}
       </div>
       <div class="sched-body">
@@ -73,16 +74,15 @@ export default {
       </div>
     </div>`;
   },
-  // On a phone the week is one long column: start at today, not Monday.
-  after: (el) => {
-    if (!ui.jump) return;
-    ui.jump = false;
-    if (ui.mode === 'week' && window.matchMedia('(max-width: 899px)').matches) el.querySelector('.wday.is-today')?.scrollIntoView({ block: 'start' });
-  },
   on: {
+    'week-day': (el) => {
+      ui.d = el.dataset.day;
+      changed();
+    },
     mode: (el) => {
+      if (ui.day) ui.d = ui.day;
       ui.mode = el.dataset.v;
-      ui.day = null;
+      ui.day = ui.mode === 'month' ? ui.d : null;
       changed();
     },
     step: (el) => {
@@ -102,11 +102,13 @@ export default {
     },
     'pick-day': (el) => {
       ui.day = el.dataset.day;
+      ui.d = ui.day;
       changed();
     },
     'open-week': (el) => {
       ui.mode = 'week';
       ui.d = el.dataset.day;
+      ui.day = null;
       changed();
     },
   },
@@ -146,12 +148,18 @@ function week() {
   const t = today();
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   return html`<div class="week">
+    <div class="week-picker" role="group" aria-label="Choose a day">
+      ${days.map(day => html`<button type="button" data-act="week-day" data-day="${day}" aria-pressed="${day === ui.d}" aria-label="${fmtDay(day)}, ${plural(dayJobs(day).length, 'job')}">
+        ${fmtDay(day, { weekday: 'short' })}<b>${parseDay(day).getDate()}</b>
+        <i class="${dayJobs(day).length ? 'has-jobs' : ''}"></i>
+      </button>`)}
+    </div>
     ${days.map((day) => {
       const jobs = dayJobs(day);
-      return html`<section class="wday ${day === t ? 'is-today' : ''} ${day < t ? 'is-past' : ''}" data-drop="${day}" data-key="${day}" aria-label="${fmtDay(day, { weekday: 'long', month: 'long', day: 'numeric' })}">
+      return html`<section class="wday ${day === ui.d ? 'is-selected' : ''} ${day === t ? 'is-today' : ''} ${day < t ? 'is-past' : ''}" data-drop="${day}" data-key="${day}" aria-label="${fmtDay(day, { weekday: 'long', month: 'long', day: 'numeric' })}">
         <header class="wday-head"><span class="wday-name">${fmtDay(day, { weekday: 'short' })}</span><span class="wday-num">${parseDay(day).getDate()}</span>
           ${jobs.length ? html`<span class="muted small">${plural(jobs.length, 'job')}</span>` : ''}</header>
-        <div class="wday-jobs">${jobs.map((j) => card(j))}</div>
+        <div class="wday-jobs">${jobs.length ? jobs.map((j) => card(j)) : html`<p class="muted week-empty">No jobs scheduled</p>`}</div>
         ${isOffice() ? html`<button type="button" class="wday-add" data-act="new-job" data-date="${day}" aria-label="Add a job on ${fmtDay(day)}">${ic('plus', 16)}<span>Add</span></button>` : ''}
       </section>`;
     })}
@@ -169,7 +177,7 @@ function month() {
     if (weeks.length >= 4 && parseDay(d).getMonth() !== month) break;
     weeks.push(d);
   }
-  const sel = ui.day && parseDay(ui.day).getMonth() === month ? ui.day : null;
+  const sel = ui.day && ui.day.slice(0, 7) === ui.d.slice(0, 7) ? ui.day : null;
   const selJobs = sel ? dayJobs(sel) : [];
   return html`<div class="month" role="grid" aria-label="${fmtDay(ui.d, { month: 'long', year: 'numeric' })}">
     <div class="mhead" role="row">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => html`<span role="columnheader">${n}</span>`)}</div>

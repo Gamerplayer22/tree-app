@@ -117,9 +117,12 @@ export function phoneLink(phone) {
   const d = digits(phone);
   return d.length >= 7 ? `tel:${d.length === 10 ? '+1' + d : '+' + d}` : '';
 }
+export const mapApp = () => localStorage.getItem('directions-app') || 'google';
+
 export function mapsLink(place) {
   if (!place) return '';
   const q = place.lat != null && !(place.address || place.city) ? `${place.lat},${place.lng}` : [place.address, place.city, place.state, place.zip].filter(Boolean).join(', ');
+  if (q && mapApp() === 'apple') return `https://maps.apple.com/?daddr=${encodeURIComponent(q)}&dirflg=d`;
   return q ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(q)}` : '';
 }
 export const placeLine = (p) => (p ? [p.address, p.city].filter(Boolean).join(', ') : '');

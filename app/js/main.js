@@ -182,6 +182,8 @@ async function route() {
   }
   if (currentSheet()) closeSheet(true);
   const same = current.name === p.name;
+  const detailChanged = same && current.p.id !== p.id;
+  if (detailChanged && (p.name === 'clients' || p.name === 'settings')) window.scrollTo(0, 0);
   if (!same) current.view?.leave?.();
   current = { name: p.name, view, p };
   if (!same) {
@@ -198,6 +200,7 @@ const GLOBAL = {
   retry: () => location.reload(),
   'close-sheet': () => closeSheet(),
   job: (el) => openJob(el.dataset.id),
+  'job-note': (el) => openJob(el.dataset.id, true),
   'new-job': (el) => newJob({ client_id: el.dataset.client || '', date: el.dataset.date || '', service_id: el.dataset.service || '' }),
   go: (el) => go(el.dataset.href),
   clock: (el) => clockAction(el),
@@ -252,6 +255,8 @@ function handlerFor(kind, name, el) {
 }
 
 document.addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-nav]');
+  if (tab?.dataset.nav === current.name) window.scrollTo(0, 0);
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
   const fn = handlerFor('on', el.dataset.act, el);

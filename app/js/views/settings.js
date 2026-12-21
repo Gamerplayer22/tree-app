@@ -1,6 +1,6 @@
 // Settings: your account, and (owner) company details, team, crews, services,
 // importing from CanopyPin, and backups.
-import { html, raw, uid, plural } from '../util.js';
+import { html, raw, uid, plural, mapApp } from '../util.js';
 import { api } from '../api.js';
 import {
   db, state, save, isOwner, team, crews, services, changed, resync, me,
@@ -18,6 +18,9 @@ export default {
     const tabs = TABS.filter(([, , , owner]) => !owner || isOwner());
     const tab = tabs.some(([k]) => k === p.id) ? p.id : 'account';
     return html`<div class="settings">
+      ${tabs.length > 1 ? html`<select class="set-picker" aria-label="Settings section" data-change="settings-tab">
+        ${tabs.map(([k, l]) => html`<option value="${k}"${raw(k === tab ? ' selected' : '')}>${l}</option>`)}
+      </select>` : ''}
       <nav class="set-nav" aria-label="Settings">${tabs.map(([k, l, i]) => html`<a href="#/settings/${k}"${raw(k === tab ? ' aria-current="page"' : '')}>${ic(i, 18)}<span>${l}</span></a>`)}</nav>
       <div class="set-body">${{ account, company, team: teamTab, services: servicesTab, data: dataTab }[tab]()}</div>
     </div>`;
@@ -57,6 +60,11 @@ export default {
     },
   },
   change: {
+    'settings-tab': (el) => { location.hash = '#/settings/' + el.value; },
+    'directions-app': (el) => {
+      localStorage.setItem('directions-app', el.value);
+      toast('Directions app saved.', { ms: 1600 });
+    },
     'logo-file': (el) => readLogo(el.files?.[0]),
     'cp-file': (el) => readImport(el.files?.[0]),
     'import-role': (el) => {
@@ -100,6 +108,14 @@ function account() {
       ${swatches('color', COLORS, u.color, 'Your color on the schedule')}
       <div class="row-end"><button class="btn primary" type="submit">Save</button></div>
     </form>
+  </section>
+  <section class="panel narrow">
+    <header class="panel-head"><h2>Directions</h2></header>
+    <label class="field"><span>Open routes on this device with</span>
+      <select data-change="directions-app">
+        ${[['google', 'Google Maps'], ['apple', 'Apple Maps']].map(([v, name]) => html`<option value="${v}"${raw(mapApp() === v ? ' selected' : '')}>${name}</option>`)}
+      </select>
+    </label>
   </section>
   <section class="panel narrow">
     <header class="panel-head"><h2>Change password</h2></header>

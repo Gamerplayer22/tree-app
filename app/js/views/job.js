@@ -19,13 +19,15 @@ const STEPS = [
   ['done', 'Done'],
 ];
 
-export function openJob(id) {
+export function openJob(id, editNote = false) {
   const job = db.jobs.get(id);
   if (!job) {
     toast('That job was removed.');
     return;
   }
-  openSheet(jobSheet(id));
+  const sheet = jobSheet(id);
+  openSheet(sheet);
+  if (editNote) sheet.on['note-edit']();
 }
 
 export function newJob(prefill = {}) {
@@ -218,7 +220,9 @@ function jobSheet(id, prefill = {}) {
     'note-edit': () => {
       s.noteDraft = job().notes || '';
       s.update();
-      requestAnimationFrame(() => document.getElementById('jf-note')?.focus());
+      const field = document.getElementById('jf-note');
+      field?.focus();
+      field?.scrollIntoView({ block: 'center' });
     },
     'note-cancel': () => {
       s.noteDraft = null;
@@ -338,7 +342,8 @@ function viewJob(s, job) {
           ${place?.notes ? html`<div class="note-inline">${place.notes}</div>` : ''}
           <div class="link-row">
             ${dir ? html`<a class="btn sm" href="${dir}" target="_blank" rel="noopener">${ic('directions', 16)}<span>Directions</span></a>` : ''}
-            ${tel ? html`<a class="btn sm" href="${tel}">${ic('phone', 16)}<span>Call</span></a>` : ''}
+            ${tel ? html`<a class="btn sm" href="${tel}">${ic('phone', 16)}<span>Call</span></a>
+              <a class="btn sm" href="${tel.replace('tel:', 'sms:')}">Text</a>` : ''}
           </div>
         </div>
       </div>
@@ -448,9 +453,9 @@ function editForm(s) {
       ${d.items.length ? html`<div class="item-rows">
         <div class="item-head" aria-hidden="true"><span>Description</span><span>Qty</span><span>Price</span><span></span></div>
         ${d.items.map((it, i) => html`<div class="item-row">
-          <input id="item-d-${i}" aria-label="Description" value="${it.d}" data-in="item" data-i="${i}" data-k="d" maxlength="300">
-          <input aria-label="Quantity" type="number" inputmode="decimal" step="any" min="0" value="${it.q}" data-in="item" data-i="${i}" data-k="q">
-          <input aria-label="Price each in dollars" inputmode="decimal" value="${centsInput(it.p)}" placeholder="0" data-in="item" data-i="${i}" data-k="p">
+          <label class="item-field"><span>Description</span><input id="item-d-${i}" aria-label="Description" value="${it.d}" data-in="item" data-i="${i}" data-k="d" maxlength="300"></label>
+          <label class="item-field"><span>Quantity</span><input aria-label="Quantity" type="number" inputmode="decimal" step="any" min="0" value="${it.q}" data-in="item" data-i="${i}" data-k="q"></label>
+          <label class="item-field"><span>Price each ($)</span><input aria-label="Price each in dollars" inputmode="decimal" value="${centsInput(it.p)}" placeholder="0" data-in="item" data-i="${i}" data-k="p"></label>
           <button type="button" class="icon-btn" data-act="remove-item" data-i="${i}" aria-label="Remove line">${ic('x', 18)}</button>
         </div>`)}
       </div>` : ''}

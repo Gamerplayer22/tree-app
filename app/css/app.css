@@ -625,6 +625,8 @@ dialog.confirm form { display: grid; gap: 14px; }
 .pick-list .row-btn.add { display: flex; }
 .item-rows { display: grid; gap: 6px; }
 .item-head, .item-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px 92px 40px; gap: 6px; align-items: center; }
+.item-field { min-width: 0; }
+.item-field > span { display: none; }
 .item-head { font-size: .75rem; color: var(--ink-2); font-weight: 600; }
 .sum-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 6px; border-top: 1px solid var(--line); }
 .sum-row b { font-size: 1.15rem; }
@@ -881,6 +883,103 @@ dialog.confirm form { display: grid; gap: 14px; }
 @media (min-width: 900px) { #toasts { bottom: 20px; left: auto; right: 20px; transform: none; } }
 
 #print { display: none; }
+
+/* Phone navigation stays outside the scrolling work area. */
+.field-tools { border-top: 1px solid var(--line); display: flex; }
+.field-tools .link { flex: 1; justify-content: center; gap: 8px; min-height: 48px; font-size: .96rem; font-weight: 600; cursor: pointer; }
+.field-tools .link + .link { border-left: 1px solid var(--line); }
+.field-tools .link:focus-within { outline: 2px solid var(--brand); outline-offset: -3px; }
+.set-picker, .week-picker, .week-empty { display: none; }
+@media screen and (max-width: 899px) {
+  :root { --top-h: calc(72px + env(safe-area-inset-top)); --dock: calc(67px + env(safe-area-inset-bottom)); }
+  html { scroll-padding-bottom: var(--dock); }
+  .toolbar-in { height: 72px; grid-template-rows: 72px; }
+  .toolbar nav { position: fixed; inset: auto 0 0; height: var(--dock); padding: 0 3px env(safe-area-inset-bottom); margin: 0; background: #fff; box-shadow: 0 -2px 12px #12392c0b; border-top: 1px solid #d6dfdb; }
+  .toolbar nav .nav-link { color: #45544f; flex-direction: column; gap: 4px; font-weight: 550; min-width: 0; }
+  .toolbar nav .nav-link[aria-current] { background: #e8f6ed; color: #07533e; box-shadow: inset 0 3px #157256; font-weight: 700; }
+  .toolbar nav .nav-link svg { color: inherit; }
+  .toolbar nav :focus-visible { outline: 2px solid var(--brand); outline-offset: -3px; }
+  .main { padding-bottom: var(--dock); }
+  #toasts { bottom: calc(var(--dock) + 10px); }
+  .mapview { height: calc(100dvh - var(--top-h) - var(--dock)); min-height: 360px; }
+  .map-bar { padding: 8px 12px; gap: 5px; }
+  .map-bar .chip { min-height: 40px; padding-inline: 10px; font-size: .86rem; }
+  .map-tools .seg button { font-size: .86rem; padding-inline: 9px; }
+  .map-tools .btn { padding-inline: 10px; }
+  .map-ctrls .icon-btn, .sheet-head .icon-btn { width: 46px; height: 46px; }
+  .sheet-head { padding-block: calc(6px + env(safe-area-inset-top)) 6px; }
+  .sheet-body { grid-template-columns: minmax(0, 1fr); }
+  .sheet-foot .btn, .map-tools button, .layer-btn, .rec-actions .btn, .record .link-row .btn, .set-body .btn, .stats .btn, .sched-bar button, .stats-bar button, .wday-add { min-height: 44px; }
+  .sheet-body :is(input,select,textarea), .main :is(input,select,textarea), .auth input { font-size: 16px; }
+  .set-picker, .week-empty { display: block; }
+  .set-nav { display: none; }
+  .set-picker { background-color: #fff; min-height: 48px; font-weight: 600; }
+  .settings, .sched-body { grid-template-columns: minmax(0,1fr); }
+  .week-picker { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); padding: 4px; border: 1px solid var(--line); background: #fff; border-radius: 13px; }
+  .week-picker button { padding: 6px 0; display: grid; justify-items: center; align-content: center; gap: 2px; background: none; border: none; border-radius: 9px; font-size: .83rem; color: var(--ink-2); }
+  .week-picker b { font-size: 1.1rem; color: var(--ink); }
+  .week-picker i { width: 5px; height: 5px; border-radius: 50%; }
+  .week-picker .has-jobs { background: var(--brand); }
+  .week-picker [aria-pressed=true] { background: var(--brand); color: white; }
+  .week-picker [aria-pressed=true] b { color: white; }
+  .week-picker [aria-pressed=true] .has-jobs { background: #cefa75; }
+  .wday:not(.is-selected) { display: none; }
+  .wday.is-today { border-color: var(--line); box-shadow: none; }
+  .wday { padding: 12px; }
+  .week-empty { text-align: center; padding: 20px; }
+  .sj { padding: 12px 14px; gap: 4px; }
+  .sj-top, .sj-what, .sj-where { font-size: .94rem; }
+  .sj-name { font-size: 1.1rem; }
+  .sj-name, .sj-what, .sj-where { white-space: normal; overflow-wrap: anywhere; }
+  .sched-bar { justify-content: space-between; gap: 9px; }
+  .sched-title { font-size: 1rem; }
+  .sched-bar select { min-width: 0; max-width: 100%; }
+  .sched-bar .seg button { padding-inline: 9px; }
+  .mday { padding: 0; min-height: 55px; position: relative; }
+  .mday-num { width: 100%; height: 100%; border-radius: 0; position: absolute; padding: 0 0 10px; }
+  .mdots { position: absolute; bottom: 6px; justify-content: center; width: 100%; pointer-events: none; gap: 2px; }
+  .mdots i { width: 5px; height: 5px; }
+  .mday.is-today .mdots i { background: white; }
+  .mhead span { text-align: center; padding: 9px 0; }
+  .stats-bar .seg { width: 100%; }
+  .stats-bar .seg button { flex: 1; }
+  .stats-bar .chips { width: 100%; }
+  .stats-bar .chips { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .stats-bar .chip { font-size: .9rem; justify-content: center; padding-inline: 6px; }
+  .stats .table th, .stats .table td { padding-inline: 6px; overflow-wrap: anywhere; }
+  .stats .table { font-size: .86rem; }
+  .record .fact-v > div > a, .record .fact-v > a { display: inline-flex; align-items: center; min-height: 42px; }
+  .set-body .swatch { width: 40px; height: 40px; }
+  .set-body .swatches { gap: 12px; }
+  .set-body .icon-btn { min-width: 44px; min-height: 44px; }
+  .sheet-body .field input, .sheet-body .field select { min-width: 0; }
+  .sheet-body input[type=date], .sheet-body input[type=time] { appearance: none; }
+  .sheet-body .field input[type=checkbox], .sheet-body .field input[type=radio] { min-width: 20px; }
+  .sheet-body .swatch input[type=radio] { width: 100%; }
+  .sheet-body .job-form .field input[type=date], .sheet-body .job-form .field input[type=time] { width: 100%; }
+}
+@media screen and (max-width: 520px) {
+  .tiles { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+  .tile { padding: 10px; overflow-wrap: anywhere; min-width: 0; }
+  .tile-v { font-size: 1.26rem; }
+  .sched-title { width: 100%; }
+  .sched-bar select { flex: 1; }
+  .item-row { grid-template-columns: minmax(0,1fr) minmax(0,1.5fr) 44px; }
+  .item-row > :first-child { grid-column: 1/-1; }
+  .item-row { align-items: end; }
+  .item-field > span { display: block; font-size: .85rem; color: var(--ink-2); margin-bottom: 4px; }
+  .item-row .icon-btn { width: 44px; height: 44px; }
+  .item-row + .item-row { padding-top: 12px; border-top: 1px solid var(--line); }
+  .item-head { display: none; }
+  .item-row + .item-row { margin-top: 8px; }
+  .doc { padding: 12px; overflow-wrap: anywhere; }
+  .doc-items th.num, .doc-items td.num { padding-left: 6px; }
+  .doc-title { text-align: left; }
+  .doc-title dl { justify-content: start; }
+  .job-form .grid3 { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .job-form .grid3 > :first-child { grid-column: 1/-1; }
+  .job-form input[type=time], .job-form input[type=date] { min-width: 0; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

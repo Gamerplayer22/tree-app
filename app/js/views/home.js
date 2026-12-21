@@ -101,6 +101,10 @@ function jobCard(job, { actions = false } = {}) {
       ${dir ? html`<a class="btn" href="${dir}" target="_blank" rel="noopener">${ic('directions', 19)}Directions</a>` : ''}
       ${job.status === 'scheduled' && isMine(job) ? html`<button class="btn primary" type="button" data-act="start" data-id="${job.id}">${ic('play', 19)}Start job</button>` : ''}
       ${job.status === 'in_progress' && isMine(job) ? html`<button class="btn primary" type="button" data-act="finish" data-id="${job.id}">${ic('check', 20)}Mark done</button>` : ''}
+    </div>
+    <div class="field-tools">
+      <button type="button" class="link" data-act="job-note" data-id="${job.id}">${ic('edit', 17)}${job.notes ? 'Edit note' : 'Add note'}</button>
+      <label class="link file-btn">${ic('camera', 19)}Add photo<input type="file" accept="image/*" multiple data-change="photo-add" data-owner="jobs" data-id="${job.id}"></label>
     </div>` : ''}
   </article>`;
 }
