@@ -4,7 +4,7 @@ import { finalInvoice } from '../balances.js';
 // Crews see their own day, what's coming up, and their hours.
 import {
   docNo,
-  html, today, addDays, relDay, fmtTime, fmtDay, money, phoneLink, placeLine, mapsLink, fmtHours, fmtClock,
+  html, raw, today, addDays, relDay, fmtTime, fmtDay, money, phoneLink, placeLine, mapsLink, fmtHours, fmtClock,
   plural, weekStart, parseDay, totals,
 } from '../util.js';
 import {
@@ -18,6 +18,7 @@ const show = { lead: false, est: false, inv: false };
 let nextWatch = null;
 let selectedDay = '';
 let queue = 'jobs';
+let billing = 'ready';
 let status = '';
 const filters = [['', 'All jobs'], ['scheduled', 'Scheduled'], ['in_progress', 'Working'], ['done', 'Done']];
 
@@ -66,6 +67,11 @@ export default {
     },
     'day-filter': (el) => {
       status = el.dataset.status;
+      changed();
+    },
+    'billing-list': el => {
+      billing = el.dataset.list;
+      show.inv = false;
       changed();
     },
     'show-more': (el) => {
@@ -186,10 +192,12 @@ function officeHome() {
   const needEstimate = jobs.filter((j) => j.status === 'request').sort((a, b) => (a.created || 0) - (b.created || 0));
   const waiting = jobs.filter((j) => j.status === 'estimate').sort((a, b) => String(a.est_sent || '').localeCompare(String(b.est_sent || '')));
   const ready = jobs.filter((j) => j.status === 'done' && !invoicesOfJob(j.id).some(finalInvoice)).sort((a, b) => String(a.done || '').localeCompare(String(b.done || '')));
-  const unpaid = [...db.invoices.values()].filter(invoiceBalance).sort((a, b) => String(a.due || a.issued).localeCompare(String(b.due || b.issued)));
+  const unpaid = [...db.invoices.values()].filter(invoiceBalance).sort((a, b) => Number(payState(b) === 'late') - Number(payState(a) === 'late') || String(a.due || a.issued).localeCompare(String(b.due || b.issued)));
   const unpaidTotal = unpaid.reduce((sum, i) => sum + invoiceBalance(i), 0);
   const lim = (which) => (show[which] ? Infinity : 5);
-  const invRows = [...ready.map((j) => ['ready', j]), ...unpaid.map((i) => ['unpaid', i])];
+  const invoiceCount = ready.length + unpaid.length;
+  const showReady = (billing === 'ready' && ready.length > 0) || !unpaid.length;
+  const invRows = showReady ? ready : unpaid;
 
   const readyTotal = ready.reduce((sum, j) => sum + totals(j.items, j.tax).total, 0);
   const overdue = unpaid.filter((i) => payState(i) === 'late').length;
@@ -198,7 +206,7 @@ function officeHome() {
   const fact = (label, value, note = '', tone = '', action = '') => html`<div class="${tone}"><dt>${action ? html`<button type="button" data-act="summary" data-target="${action}">${label}</button>` : label}</dt><dd>${value}</dd>${note ? html`<small>${note}</small>` : ''}</div>`;
 
   const queues = [['jobs', 'Jobs', daily.length], ['addPerson', 'Leads', needEstimate.length],
-    ['estimate', 'Estimates', waiting.length], ['invoice', 'Invoices', invRows.length]];
+    ['estimate', 'Estimates', waiting.length], ['invoice', 'Invoices', invoiceCount]];
   return html`<div class="home-grid office-day" data-show="${queue}">
     <div class="day-main">
     ${isOwner() && state.accountRequests.length ? html`<a class="pending-link" href="#/settings/team">
@@ -243,12 +251,17 @@ function officeHome() {
         </button></li>`)}
       </ul>${moreButton('est', waiting.length, 5)}` : empty('No estimates waiting for an answer.'), '', 'estimate', 'violet')}
 
-      ${section('Invoices', invRows.length, invRows.length ? html`<ul class="rows">
-        ${invRows.slice(0, lim('inv')).map(([kind, x]) => (kind === 'ready'
+      ${section('Invoices', invoiceCount, invoiceCount ? html`
+      <div class="billing-lists" role="group" aria-label="Invoice lists">
+        <button type="button" data-act="billing-list" data-list="ready" aria-pressed="${showReady}"${ready.length ? '' : raw(' disabled')}>To invoice <span>${ready.length}</span></button>
+        <button type="button" data-act="billing-list" data-list="unpaid" aria-pressed="${!showReady}"${unpaid.length ? '' : raw(' disabled')}>Unpaid <span>${unpaid.length}</span></button>
+      </div>
+      <ul class="rows">
+        ${invRows.slice(0, lim('inv')).map(x => (showReady
           ? html`<li data-key="${x.id}"><div class="row-split">
               <button class="row-btn" type="button" data-act="job" data-id="${x.id}">${svcDot(x.service_id)}
-                <span class="grow"><b>${clientName(x.client_id)}</b><span class="muted">${x.title || 'Job'} · done ${relDay(x.done)}</span></span>
-                <span class="row-meta"><b>${money(totals(x.items, x.tax).total)}</b><span class="state state-done">Ready</span></span>
+                <span class="grow"><b>${clientName(x.client_id)}</b><span class="muted">${x.title || 'Job'}</span></span>
+                <span class="row-meta"><b>${money(totals(x.items, x.tax).total)}</b><small>${x.done ? relDay(x.done) : 'Done'}</small></span>
               </button>
               <button class="btn sm" type="button" data-act="invoice" aria-label="Create invoice for ${clientName(x.client_id)}" data-id="${x.id}">${ic('invoice', 16)}<span>Create</span></button>
             </div></li>`

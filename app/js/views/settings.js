@@ -164,8 +164,9 @@ function account() {
 }
 
 function swatches(name, list, current, label) {
+  const colors = current && !list.includes(current) ? [current, ...list] : list;
   return html`<fieldset class="field"><legend>${label}</legend><div class="swatches">
-    ${list.map((c) => html`<label class="swatch" style="--c:${c}"><input type="radio" name="${name}" value="${c}"${raw(c === current ? ' checked' : '')} data-in="f"><span class="sr">${c}</span></label>`)}
+    ${colors.map((c) => html`<label class="swatch" style="--c:${c}"><input type="radio" name="${name}" value="${c}"${raw(c === current ? ' checked' : '')} data-in="f"><span class="sr">${c}</span></label>`)}
   </div></fieldset>`;
 }
 
@@ -177,13 +178,13 @@ function company() {
     <form class="form" data-form="company">
       <label class="field"><span>Company name</span><input name="company" value="${s.company || ''}" required maxlength="100"></label>
       <div class="grid2">
-        <label class="field"><span>Phone</span><input name="phone" value="${s.phone || ''}" maxlength="40"></label>
+        <label class="field"><span>Phone</span><input type="tel" name="phone" value="${s.phone || ''}" maxlength="40"></label>
         <label class="field"><span>Email</span><input name="email" type="email" value="${s.email || ''}" maxlength="120"></label>
       </div>
       <label class="field"><span>Address</span><input name="address" value="${s.address || ''}" maxlength="200"></label>
       <div class="grid2">
         <label class="field"><span>Sales tax %</span><input name="tax" type="number" step="any" min="0" max="30" value="${s.tax ?? ''}" placeholder="0"></label>
-        <label class="field"><span>Invoices due after (days)</span><input name="due_days" type="number" min="0" max="120" value="${s.due_days ?? 15}"></label>
+        <label class="field"><span>Days to pay</span><input name="due_days" type="number" min="0" max="120" value="${s.due_days ?? 15}"></label>
       </div>
       <label class="field"><span>How to pay (printed on invoices)</span><input name="pay_note" value="${s.pay_note || ''}" maxlength="500" placeholder="Checks to … · Card by phone …"></label>
       <label class="field"><span>Terms (printed at the bottom)</span><textarea name="terms" rows="3" maxlength="1500">${s.terms || ''}</textarea></label>
@@ -524,6 +525,6 @@ function dataTab() {
   <section class="panel narrow">
     <header class="panel-head"><h2>${secIcon('database', 'gray')}Full backup</h2></header>
     <p class="muted">The ZIP includes records, photos and thumbnails. Passwords are excluded. Store it securely. For large backups use desktop Chrome or Edge.</p>
-    <button type="button" class="btn primary" data-act="backup">${ic('download', 18)}<span>Save ZIP with photos</span></button> <a class="btn" href="/api/export" download>Records only (JSON)</a>
+    <div class="backup-actions"><button type="button" class="btn primary" data-act="backup">${ic('download', 18)}<span>Save ZIP with photos</span></button> <a class="btn" href="/api/export" download>Records only (JSON)</a></div>
   </section>`;
 }

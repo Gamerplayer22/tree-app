@@ -10,7 +10,7 @@ import { ic, openSheet, closeSheet, busy, toast, confirmBox, empty, avatar } fro
 
 const TABS = [['map', 'Money Map'], ['money', 'Invoices'], ['work', 'Work'], ['hours', 'Hours']];
 let detail = '';
-const ui = { period: 'month', tab: 'map', person: '' };
+const ui = { period: 'month', tab: 'map', person: '', month: '' };
 // Short names for the period switch: the actual month and year, so the four fit on a phone.
 function shortPeriod(k) {
   const now = new Date();
@@ -74,6 +74,7 @@ export default {
       history.replaceState(history.state, '', '#/stats?tab=' + ui.tab);
       changed();
     },
+    'chart-month': el => { ui.month = el.dataset.month; changed(); },
     period: (el) => {
       ui.period = el.dataset.v;
       changed();
@@ -101,16 +102,22 @@ function hbars(rows, fmt) {
   </li>`)}</ul>`;
 }
 
-// Columns over time: one series, so no legend; the biggest and latest are labeled, all have hover text.
+// Keep amounts outside the plot so even adjacent months have room on a phone.
 function columns(cols, fmt) {
-  const max = Math.max(1, ...cols.map((c) => c.value));
-  const top = cols.reduce((best, c, i) => (c.value > (cols[best]?.value ?? -1) ? i : best), 0);
-  return html`<div class="cols" role="img" aria-label="${cols.map((c) => `${c.label}: ${fmt(c.value)}`).join(', ')}">
-    ${cols.map((c, i) => html`<div class="col" tabindex="0" data-tip="${c.label}: ${fmt(c.value)}">
-      <span class="col-val ${i === top || i === cols.length - 1 ? 'show' : ''}">${c.value ? fmt(c.value) : ''}</span>
-      <span class="col-bar" style="height:${((c.value / max) * 100).toFixed(1)}%"></span>
-      <span class="col-label">${c.short}</span>
-    </div>`)}
+  const peak = cols.reduce((best, c) => c.value > best.value ? c : best);
+  const selected = cols.find(c => c.start === ui.month) || cols[cols.length - 1];
+  return html`<div class="month-chart">
+    <div class="chart-values">
+      <span aria-live="polite">${selected.label}<b>${fmt(selected.value)}</b></span>
+      ${peak.value > 0 && peak !== selected ? html`<span>Peak · ${peak.short}<b>${fmt(peak.value)}</b></span>` : ''}
+    </div>
+    <div class="cols" role="group" aria-label="Select a month">
+      ${cols.map(c => html`<button type="button" class="col" data-act="chart-month" data-month="${c.start}"
+        aria-pressed="${c === selected}" aria-label="${c.label}, ${fmt(c.value)}" title="${c.label} · ${fmt(c.value)}">
+        <span class="col-bar" style="height:${(100 * c.value / Math.max(1, peak.value)).toFixed(1)}%"></span>
+        <span class="col-label">${c.short}</span>
+      </button>`)}
+    </div>
   </div>`;
 }
 
@@ -150,7 +157,7 @@ function moneyTab(r) {
   const topClients = [...byClient.entries()].sort((a, b) => b[1].value - a[1].value).slice(0, 8);
 
   return html`<div class="tiles">
-      ${tile('Invoiced', money(invoiced), plural(issued.length, 'invoice') + ' · including tax')}
+      ${tile('Invoiced', money(invoiced), plural(issued.length, 'invoice') + ' · incl. tax')}
       ${tile('Collected', money(collected))}
       ${tile('Unpaid now', money(unpaidSum), late.length ? `${late.length} overdue` : plural(unpaid.length, 'invoice'))}
       ${tile('Average invoice', issued.length ? money(Math.round(invoiced / issued.length)) : '—')}
@@ -207,7 +214,7 @@ function hoursTab(r) {
   const rows = [...per.entries()].sort((a, b) => b[1].ms - a[1].ms);
   const list = ui.person ? entries.filter((t) => t.user_id === ui.person) : entries;
   const total = rows.reduce((s, [, p]) => s + p.ms, 0);
-  return html`<div class="tiles">
+  return html`<div class="tiles time-totals">
       ${tile('Hours worked', fmtHours(total), plural(rows.length, 'person', 'people'))}
       ${tile('Shifts', entries.length)}
       ${tile('On the clock now', [...db.times.values()].filter((t) => !t.end).length)}
@@ -221,12 +228,16 @@ function hoursTab(r) {
       </section>
       <section class="panel"><header class="panel-head"><h2>${ui.person ? `${userName(ui.person)}’s shifts` : 'All shifts'}</h2>
         <button type="button" class="btn sm" data-act="add-time">${ic('plus', 16)}<span>Add time</span></button></header>
-        ${list.length ? html`<table class="table"><thead><tr><th>Day</th>${ui.person ? '' : html`<th>Who</th>`}<th>In – out</th><th class="num">Hours</th><th></th></tr></thead><tbody>
-          ${list.slice(0, 200).map((t) => html`<tr><td>${fmtDay(iso(new Date(t.start)))}</td>${ui.person ? '' : html`<td>${userName(t.user_id)}</td>`}
-            <td>${fmtClock(t.start)} – ${t.end ? fmtClock(t.end) : html`<span class="state state-in_progress">now</span>`}</td>
-            <td class="num">${fmtHours(shiftMs(t, from, to))}</td>
-            <td class="num"><button type="button" class="icon-btn" data-act="edit-time" data-id="${t.id}" aria-label="Fix this shift">${ic('edit', 16)}</button></td></tr>`)}
-        </tbody></table>` : html`<p class="muted">No shifts.</p>`}
+        ${list.length ? html`<ul class="rows shift-list">
+          ${list.slice(0, 200).map(t => html`<li data-key="${t.id}">
+            <button type="button" class="row-btn" data-act="edit-time" data-id="${t.id}">
+              <span class="grow"><b>${ui.person ? '' : userName(t.user_id) + ' · '}${fmtDay(iso(new Date(t.start)))}</b>
+                <span class="muted">${fmtClock(t.start)} – ${t.end ? fmtClock(t.end) : 'now'}</span>
+              </span>
+              <b class="num">${fmtHours(shiftMs(t, from, to))} h</b>${ic('edit', 17)}
+            </button>
+          </li>`)}
+        </ul>` : html`<p class="muted">No shifts.</p>`}
       </section>
     </div>`;
 }

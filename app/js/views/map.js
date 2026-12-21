@@ -65,6 +65,7 @@ export default {
   noHeading: () => true,
   enter: (p) => {
     ui.limit = 80;
+    ui.filters = false;
     if (p.q.place) {
       ui.list = false;
       ui.q = '';
@@ -112,10 +113,15 @@ export default {
         ${pts.length ? '' : html`<div class="map-empty"><p><b>No houses on the map yet.</b></p><p class="muted">Clients show up here once their address is found.${missing ? ` ${missing} address${missing === 1 ? '' : 'es'} still need a spot.` : ''}</p></div>`}
       </div>
       <div class="map-float">
-        <label class="map-search">${ic('search', 20)}
-          <input type="search" placeholder="Search houses" aria-label="Search houses by client, address or phone" value="${ui.q}" data-in="map-q" autocomplete="off">
-        </label>
-        <div class="map-chips" role="group" aria-label="What the pins show">
+        <div class="map-toolbar">
+          <label class="map-search">${ic('search', 20)}
+            <input type="search" placeholder="Search houses" aria-label="Search houses by client, address or phone" value="${ui.q}" data-in="map-q" autocomplete="off">
+          </label>
+          <button class="map-filter" type="button" data-act="map-filter" aria-controls="pin-options" aria-expanded="${ui.filters}">
+            ${ic('tune', 18)} Filters${active ? ' (' + active + ')' : ''}
+          </button>
+        </div>
+        <div id="pin-options" class="map-chips" role="group" aria-label="What the pins show">
           <div class="map-mode" role="group" aria-label="Color pins by">
             <button type="button" data-act="color" data-v="stage" aria-pressed="${ui.colorBy === 'stage'}">Status</button>
             <button type="button" data-act="color" data-v="service" aria-pressed="${ui.colorBy === 'service'}">Service</button>
@@ -123,7 +129,7 @@ export default {
           ${ui.colorBy === 'stage'
             ? STAGE_KEYS.map((k) => html`<button type="button" class="chip" data-act="stage" data-v="${k}" aria-pressed="${ui.stages.has(k)}" title="${STAGE[k].hint}"><i class="dot" style="--c:${STAGE_COLOR[k]}"></i>${STAGE[k].label} <span class="muted">${counts[k]}</span></button>`)
             : services().map((sv) => html`<button type="button" class="chip" data-act="svc" data-v="${sv.id}" aria-pressed="${!ui.svcOff.has(sv.id)}"><i class="dot" style="--c:${sv.color}"></i>${sv.name} <span class="muted">${svcCount.get(sv.id) || 0}</span></button>`)}
-          ${activeFilters() ? html`<button type="button" class="chip map-reset" data-act="map-reset">${ic('undo', 15)}Show all</button>` : ''}
+          ${active ? html`<button type="button" class="chip map-reset" data-act="map-reset">${ic('undo', 15)}Show all</button>` : ''}
         </div>
       </div>
       <aside class="map-list" aria-label="Houses">
@@ -170,6 +176,7 @@ export default {
     'map-q': (el) => {
       const had = Boolean(ui.q);
       ui.q = el.value;
+      ui.filters = false;
       ui.limit = 80;
       if (!had && ui.q && window.matchMedia('(max-width: 899px)').matches) ui.list = true;
       changed();
@@ -189,7 +196,7 @@ export default {
     },
     'map-filter': () => {
       ui.filters = !ui.filters;
-      if (ui.filters) ui.list = false;
+      if (ui.filters) { ui.list = false; ui.sel = null; }
       changed();
     },
     svc: (el) => {
@@ -269,6 +276,7 @@ let popAt = null;
 let popHits = [];
 
 function pick(id, hits = []) {
+  ui.filters = false;
   ui.sel = id;
   popHits = hits.length > 1 ? hits.map((h) => h.id) : [];
   map?.select(id);

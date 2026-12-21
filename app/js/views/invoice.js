@@ -59,7 +59,7 @@ function invoiceSheet(id, startEditing) {
     if (s.paying) return '';
     return html`<button class="btn ghost danger" type="button" data-act="delete">${ic('trash', 18)}<span>Delete</span></button>
       <button class="btn" type="button" data-act="edit">${ic('edit', 18)}<span>Edit</span></button>
-      ${i.status === 'void' || i.ledger_paid ? '' : i.status === 'paid' ? html`<button class="btn" type="button" data-act="unpay">Mark unpaid</button>` : html`<button class="btn" type="button" data-act="pay">${ic('cash', 18)}<span>Mark paid</span></button>`}
+      ${i.status === 'void' || i.ledger_paid ? '' : i.status === 'paid' ? html`<button class="btn" type="button" data-act="unpay">${ic('undo', 18)}<span>Mark unpaid</span></button>` : html`<button class="btn" type="button" data-act="pay">${ic('cash', 18)}<span>Mark paid</span></button>`}
       <button class="btn primary" type="button" data-act="print">${ic('print', 18)}<span>Print</span></button>`;
   };
   s.on = {
@@ -136,7 +136,7 @@ function payForm(s, i) {
   return html`<div class="pay-box">
     <p><b>Record a payment of ${money2(invoiceBalance(i))}</b></p>
     <div class="grid2">
-      <label class="field"><span>How</span><select name="how" data-in="pay">${METHODS.map((m) => html`<option${raw(m === s.pay.how ? ' selected' : '')}>${m}</option>`)}</select></label>
+      <label class="field"><span>Payment method</span><select name="how" data-in="pay">${METHODS.map((m) => html`<option${raw(m === s.pay.how ? ' selected' : '')}>${m}</option>`)}</select></label>
       <label class="field"><span>Paid on</span><input type="date" name="date" max="${today()}" value="${s.pay.date}" data-in="pay"></label>
     </div>
     <div class="row-end"><button class="btn" type="button" data-act="pay-cancel">Cancel</button><button class="btn primary" type="button" data-act="pay-save">Mark paid</button></div>
