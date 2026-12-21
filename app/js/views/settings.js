@@ -3,14 +3,16 @@
 import { html, raw, uid, plural, mapApp } from '../util.js';
 import { api } from '../api.js';
 import {
-  db, state, save, isOwner, isOffice, team, crews, services, changed, sync, me,
+  db, state, save, isOwner, isOffice, team, crews, services, prices, changed, sync, me,
 } from '../store.js';
 import { importPanel, importActs, importChanges } from './dataImport.js';
+import { pricesTab, pricesActs, pricesInputs } from './prices.js';
+import { invoiceEditorTab, invoiceEditorActs, invoiceEditorInputs, invoiceEditorForms } from './invoiceEditor.js';
 import { ic, openSheet, closeSheet, busy, toast, confirmBox, avatar, roleName, fail, secIcon } from '../ui.js';
 
 const COLORS = ['#1e6a4b', '#257de0', '#c2569b', '#94601c', '#6a4ce2', '#0e7c86', '#b5482b', '#5f6b66', '#8a6d00', '#2f4858'];
 const SERVICE_COLORS = ['#94601c', '#c2569b', '#257de0', '#00b894', '#f2a600', '#6a4ce2', '#0e7c86', '#5f6b66'];
-const TABS = [['account', 'Your account', 'user'], ['company', 'Company', 'building', true], ['team', 'Team and crews', 'team', 'office'], ['services', 'Services', 'tag', true], ['data', 'Import and backup', 'database', true]];
+const TABS = [['account', 'Your account', 'user'], ['company', 'Invoice editor', 'invoice', true], ['prices', 'Prices', 'cash', 'office'], ['team', 'Team and crews', 'team', 'office'], ['services', 'Services', 'tag', true], ['data', 'Import and backup', 'database', true]];
 
 const visibleTabs = () => TABS.filter(([, , , who]) => !who || (who === 'office' ? isOffice() : isOwner()));
 const currentTab = (p) => visibleTabs().find(([k]) => k === p.id);
@@ -22,10 +24,11 @@ export default {
     const tab = visibleTabs().length > 1 && currentTab(p);
     return tab ? html`<a class="h-back" href="#/settings" aria-label="All settings">${ic('left', 24)}</a>${tab[1]}` : 'Settings';
   },
-  count: (p) => (currentTab(p)?.[0] === 'services' ? services().length : null),
+  count: (p) => ({ services: services().length, prices: prices().length })[currentTab(p)?.[0]] ?? null,
   actions: (p) => {
     const tab = currentTab(p)?.[0];
     if (tab === 'team' && isOwner()) return html`<button class="btn primary add" type="button" data-act="add-user" aria-label="Add employee" title="Add employee">${ic('addPerson', 22)}<span>Add employee</span></button>`;
+    if (tab === 'prices' && isOwner()) return html`<button class="btn primary add" type="button" data-act="add-price" aria-label="Add a price" title="Add a price">${ic('plus', 22)}<span>Add a price</span><span class="short">Price</span></button>`;
     if (tab === 'services') return html`<button class="btn primary add" type="button" data-act="add-service" aria-label="Add a service" title="Add a service">${ic('plus', 22)}<span>Add a service</span><span class="short">Service</span></button>`;
     return '';
   },
@@ -41,10 +44,12 @@ export default {
         ${tabs.map(([k, l]) => html`<option value="${k}"${raw(k === tab ? ' selected' : '')}>${l}</option>`)}
       </select>` : ''}
       <nav class="set-nav" aria-label="Settings">${tabs.map(([k, l, i]) => html`<a href="#/settings/${k}"${raw(k === tab ? ' aria-current="page"' : '')}>${ic(i, 18)}<span>${l}</span></a>`)}</nav>
-      <div class="set-body">${{ account, company, team: teamTab, services: servicesTab, data: dataTab }[tab]()}</div>
+      <div class="set-body">${{ account, company: invoiceEditorTab, prices: pricesTab, team: teamTab, services: servicesTab, data: dataTab }[tab]()}</div>
     </div>`;
   },
   on: {
+    ...pricesActs,
+    ...invoiceEditorActs,
     backup: (el) => busy(el, async () => {
       const { backup } = await import('../backup.js');
       toast('Preparing backup. Keep this tab open.');
@@ -96,6 +101,7 @@ export default {
     'clear-logo': (el) => busy(el, () => save({ t: 'settings', set: { logo: '' } })),
     ...importActs,
   },
+  input: { ...pricesInputs, ...invoiceEditorInputs },
   change: {
     'settings-tab': (el) => { location.hash = '#/settings/' + el.value; },
     'directions-app': (el) => {
@@ -119,11 +125,7 @@ export default {
       form.reset();
       toast('Password changed. Other devices were signed out.');
     }),
-    company: (form) => busy(form.querySelector('[type=submit]'), async () => {
-      const f = Object.fromEntries(new FormData(form));
-      await save({ t: 'settings', set: { company: f.company, phone: f.phone, email: f.email, address: f.address, tax: Number(f.tax) || 0, due_days: Number(f.due_days) || 0, pay_note: f.pay_note, terms: f.terms } });
-      toast('Company details saved.');
-    }),
+    ...invoiceEditorForms,
   },
 };
 
@@ -170,38 +172,6 @@ function swatches(name, list, current, label) {
   </div></fieldset>`;
 }
 
-// ---- company ----
-function company() {
-  const s = state.settings;
-  return html`<section class="panel narrow">
-    <header class="panel-head"><h2>${secIcon('building', 'green')}Company details</h2><span class="muted small">Shown on invoices and estimates</span></header>
-    <form class="form" data-form="company">
-      <label class="field"><span>Company name</span><input name="company" value="${s.company || ''}" required maxlength="100"></label>
-      <div class="grid2">
-        <label class="field"><span>Phone</span><input type="tel" name="phone" value="${s.phone || ''}" maxlength="40"></label>
-        <label class="field"><span>Email</span><input name="email" type="email" value="${s.email || ''}" maxlength="120"></label>
-      </div>
-      <label class="field"><span>Address</span><input name="address" value="${s.address || ''}" maxlength="200"></label>
-      <div class="grid2">
-        <label class="field"><span>Sales tax %</span><input name="tax" type="number" step="any" min="0" max="30" value="${s.tax ?? ''}" placeholder="0"></label>
-        <label class="field"><span>Days to pay</span><input name="due_days" type="number" min="0" max="120" value="${s.due_days ?? 15}"></label>
-      </div>
-      <label class="field"><span>How to pay (printed on invoices)</span><input name="pay_note" value="${s.pay_note || ''}" maxlength="500" placeholder="Checks to … · Card by phone …"></label>
-      <label class="field"><span>Terms (printed at the bottom)</span><textarea name="terms" rows="3" maxlength="1500">${s.terms || ''}</textarea></label>
-      <div class="row-end"><button class="btn primary" type="submit">Save</button></div>
-    </form>
-  </section>
-  <section class="panel narrow">
-    <header class="panel-head"><h2>${secIcon('image', 'blue')}Logo</h2><span class="muted small">PNG or JPG, shown on printed invoices</span></header>
-    <div class="logo-row">
-      ${s.logo ? html`<img class="logo-prev" src="${s.logo}" alt="Company logo">` : html`<span class="muted">No logo yet.</span>`}
-      <input id="logo-file" type="file" accept="image/png,image/jpeg,image/webp" hidden data-change="logo-file">
-      <button class="btn" type="button" data-act="pick-logo">${ic('upload', 18)}<span>${s.logo ? 'Change logo' : 'Add logo'}</span></button>
-      ${s.logo ? html`<button class="btn ghost" type="button" data-act="clear-logo">Remove</button>` : ''}
-    </div>
-  </section>`;
-}
-
 async function readLogo(file) {
   if (!file) return;
   try {
@@ -234,9 +204,10 @@ const ABILITIES = [
   ['See the whole team’s schedule and map', 1, 1, 1, 0],
   ['Add a new lead from the field', 1, 1, 1, 0],
   ['Clients, estimates, prices, scheduling, invoices', 1, 1, 0, 0],
+  ['See the price list and price jobs from it', 1, 1, 0, 0],
   ['Stats and hours for everyone', 1, 1, 0, 0],
   ['Reset passwords for crew and crew leads', 1, 1, 0, 0],
-  ['Team, roles, company settings, services, import and backup', 1, 0, 0, 0],
+  ['Team, roles, invoice editor, price list, services, import and backup', 1, 0, 0, 0],
 ];
 function whoCanDoWhat() {
   const cell = (v) => (v === 1 ? html`<span class="yes" aria-label="Yes">${ic('check', 16)}</span>` : v === 0 ? html`<span class="no" aria-label="No">—</span>` : html`<span class="some">${v}</span>`);

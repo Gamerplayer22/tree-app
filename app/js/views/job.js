@@ -13,6 +13,7 @@ import {
 } from '../store.js';
 import { openSheet, closeSheet, busy, toast, confirmBox, jobLabel, svcDot, people, avatar, ic, empty, sheetTop } from '../ui.js';
 import { photoGrid } from '../photos.js';
+import { pricePicker, priceItem } from './prices.js';
 
 const STEPS = [
   ['request', 'Lead'],
@@ -81,6 +82,7 @@ function jobSheet(id, prefill = {}) {
     clientQ: '',
     repeat: { every: 0, times: 6 },
     noteDraft: null,
+    pick: { open: false, id: '', q: '' },
   };
   // Viewing a job uses the big window (two columns); editing uses a narrower one.
   s.wide = () => !s.editing;
@@ -182,6 +184,24 @@ function jobSheet(id, prefill = {}) {
       s.update();
       requestAnimationFrame(() => document.getElementById(`item-d-${s.draft.items.length - 1}`)?.focus());
     },
+    'price-open': () => {
+      s.pick = { open: true, id: '', q: '' };
+      s.update();
+      requestAnimationFrame(() => document.getElementById('price-qty')?.focus());
+    },
+    'price-close': () => {
+      s.pick.open = false;
+      s.update();
+    },
+    'price-add': (el) => {
+      const p = db.prices.get(el.dataset.id);
+      if (!p) return;
+      // Replace an empty first line instead of adding after it.
+      const items = s.draft.items.filter((it) => it.d.trim() || it.p);
+      s.draft.items = [...items, priceItem(p, s.pick.q)];
+      s.pick = { open: false, id: '', q: '' };
+      s.update();
+    },
     'remove-item': (el) => {
       s.draft.items.splice(Number(el.dataset.i), 1);
       s.update();
@@ -259,6 +279,10 @@ function jobSheet(id, prefill = {}) {
       it[k] = k === 'p' ? toCents(el.value) : k === 'q' ? Number(el.value) || 0 : el.value;
       s.update();
     },
+    'price-qty': (el) => {
+      s.pick.q = el.value;
+      s.update();
+    },
     'client-q': (el) => {
       s.clientQ = el.value;
       s.update();
@@ -271,6 +295,10 @@ function jobSheet(id, prefill = {}) {
     },
   };
   s.change = {
+    'price-pick': (el) => {
+      s.pick.id = el.value;
+      s.update();
+    },
     every: (el) => {
       s.repeat.every = Number(el.value);
       s.update();
@@ -491,7 +519,11 @@ function editForm(s) {
           <button type="button" class="icon-btn" data-act="remove-item" data-i="${i}" aria-label="Remove line">${ic('x', 18)}</button>
         </div>`)}
       </div>` : ''}
-      <button type="button" class="btn sm" data-act="add-item">${ic('plus', 16)}<span>Add a line</span></button>
+      <div class="item-adds">
+        <button type="button" class="btn sm" data-act="add-item">${ic('plus', 16)}<span>Add a line</span></button>
+        ${s.pick.open ? '' : pricePicker(s.pick, d.service_id)}
+      </div>
+      ${s.pick.open ? pricePicker(s.pick, d.service_id) : ''}
       <div class="sum-row">
         <label class="inline">Tax % <input name="tax" type="number" inputmode="decimal" step="any" min="0" max="30" value="${d.tax}" data-in="field"></label>
         <span>Total <b>${money(t.total)}</b></span>

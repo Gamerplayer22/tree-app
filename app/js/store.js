@@ -4,7 +4,7 @@ import { appliedAmounts, settlement, finalInvoice } from './balances.js';
 import { api } from './api.js';
 import { today, byText } from './util.js';
 
-export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos', 'expenses', 'receipts'];
+export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos', 'expenses', 'receipts', 'prices'];
 export const state = { me: null, rev: 0, accountRequests: [], passwordRequests: [], settings: {}, v: 0, ready: false, offline: false };
 export const db = Object.fromEntries(TABLES.map((t) => [t, new Map()]));
 
@@ -146,6 +146,7 @@ export const byTime = (a, b) => String(a.time || '99').localeCompare(String(b.ti
 
 export const services = () => cached('services', () => [...db.services.values()].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)));
 export const team = () => cached('team', () => [...db.users.values()].filter((u) => u.active).sort(byText('name')));
+export const prices = () => cached('prices', () => [...db.prices.values()].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name)));
 export const crews = () => cached('crews', () => [...db.crews.values()].sort(byText('name')));
 export const clients = () => cached('clients', () => [...db.clients.values()].sort(byText('name')));
 export const placesOf = (clientId) => cached('placesBy', () => groupBy(db.places.values(), 'client_id')).get(clientId) || [];

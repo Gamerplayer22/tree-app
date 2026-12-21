@@ -2038,6 +2038,55 @@ html body .panel > .steps-list { padding: 12px 16px 4px 36px; margin: 0 0 8px; }
   html body .office-day [data-section=addPerson] > .panel-head > .btn { display: none; }
 }
 
+/* ---- Settings → Prices ---- */
+.price-book .price-search { display: block; margin: 4px 0 8px; }
+.price-group + .price-group { margin-top: 6px; }
+.price-group h3 { display: flex; align-items: center; gap: 8px; font-size: .82rem; font-weight: 650; color: var(--ink-2); padding: 14px 0 6px; }
+.price-group .rows { border-top: 1px solid var(--line); }
+.price-book .row-btn.static { cursor: default; }
+.warn-text { color: #b45309; }
+.price-example { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 14px; border-radius: 12px; background: var(--fill); }
+.price-example input { width: 84px; min-height: 40px; margin: 0 6px; }
+/* Picking from the price list while pricing a job */
+.item-adds { display: flex; flex-wrap: wrap; gap: 8px; }
+.price-pick { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--card-line, var(--line)); border-radius: 14px; background: #fff; }
+.price-pick-row { display: grid; grid-template-columns: minmax(0, 150px) minmax(0, 1fr); gap: 14px; align-items: end; }
+.price-pick-sum { display: grid; gap: 2px; padding-bottom: 8px; }
+.price-pick-sum b { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.price-pick-sum small { color: var(--ink-2); }
+
+/* ---- Settings → Invoice editor: the form, and the printed page beside it ---- */
+html body .set-body > .inv-editor { max-width: none; }
+.inv-editor { display: grid; gap: 16px; align-items: start; }
+.inv-form { display: grid; gap: 16px; min-width: 0; }
+html body .inv-form .panel + .panel { margin-top: 0; }
+.inv-form .logo-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.inv-save { position: sticky; bottom: 12px; z-index: 3; display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 10px 12px 10px 16px; border-radius: 16px; background: #fff; border: 1px solid var(--card-line, var(--line)); box-shadow: 0 4px 18px rgba(16, 24, 20, .08); }
+.inv-save > span { margin-right: auto; }
+.inv-save:not(.is-dirty) { position: static; box-shadow: none; }
+.inv-save.is-dirty > span { color: #b45309; font-weight: 600; }
+.inv-preview { display: grid; gap: 10px; min-width: 0; }
+.inv-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.inv-preview .paper { overflow-x: auto; }
+html body .inv-editor > .inv-switch { display: none; }
+.doc-msg { white-space: pre-wrap; }
+.doc-license { color: #555; }
+@media (min-width: 1200px) {
+  .inv-editor { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .inv-preview { position: sticky; top: calc(var(--top-h) + 16px); max-height: calc(100dvh - var(--top-h) - 32px); overflow-y: auto; }
+}
+@media (max-width: 1199px) {
+  html body .inv-editor > .inv-switch { display: flex; width: 100%; }
+  .inv-switch button { flex: 1; }
+  .inv-editor[data-view=edit] .inv-preview, .inv-editor[data-view=preview] .inv-form { display: none; }
+  .inv-preview .doc { padding: 18px; font-size: 12px; }
+}
+@media (max-width: 899px) {
+  .inv-save { bottom: calc(var(--dock) + 10px); }
+  .price-pick-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .inv-form .grid2 { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

@@ -172,11 +172,13 @@ function editForm(s) {
 }
 
 // ---- the printed page (also shown as the preview) ----
-function doc(kind, rec) {
-  const st = state.settings;
-  const client = db.clients.get(rec.client_id);
-  const job = kind === 'estimate' ? rec : db.jobs.get(rec.job_id);
-  const place = job ? placeOfJob(job) : firstPlace(rec.client_id);
+// `o` lets Settings → Invoice editor preview unsaved wording with a sample client.
+export function doc(kind, rec, o = {}) {
+  const st = o.st || state.settings;
+  const client = o.client || db.clients.get(rec.client_id);
+  const job = 'job' in o ? o.job : kind === 'estimate' ? rec : db.jobs.get(rec.job_id);
+  const place = o.place || (job ? placeOfJob(job) : firstPlace(rec.client_id));
+  const thanks = st.invoice_note ?? 'Thank you for your business.';
   const t = totals(rec.items || [], rec.tax);
   const est = kind === 'estimate';
   const date = est ? rec.est_sent || today() : rec.issued;
@@ -187,13 +189,15 @@ function doc(kind, rec) {
         <b>${st.company || ''}</b>
         ${st.address ? html`<span>${st.address}</span>` : ''}
         <span>${[st.phone, st.email].filter(Boolean).join(' · ')}</span>
+        ${st.website ? html`<span>${st.website}</span>` : ''}
+        ${st.license ? html`<span class="doc-license">${st.license}</span>` : ''}
       </div>
       <div class="doc-title">
         <h1>${est ? 'Estimate' : 'Invoice'}</h1>
         <dl>
           <dt>Number</dt><dd>${docNo(rec.no)}</dd>
           <dt>Date</dt><dd>${fmtDate(date)}</dd>
-          ${est ? html`<dt>Good until</dt><dd>${fmtDate(addDays(date, 30))}</dd>` : rec.due ? html`<dt>Due</dt><dd>${fmtDate(rec.due)}</dd>` : ''}
+          ${est ? html`<dt>Good until</dt><dd>${fmtDate(addDays(date, Number(st.estimate_days) || 30))}</dd>` : rec.due ? html`<dt>Due</dt><dd>${fmtDate(rec.due)}</dd>` : ''}
         </dl>
       </div>
     </header>
@@ -223,9 +227,10 @@ function doc(kind, rec) {
       <div class="doc-photo-grid">${photosOf(job.id).slice(0, 6).map((ph) => html`<figure><img src="/api/photo/${ph.id}/f?v=2" alt="">${ph.note ? html`<figcaption>${ph.note}</figcaption>` : ''}</figure>`)}</div>
     </section>` : ''}
     <footer class="doc-foot">
+      ${est && st.estimate_note ? html`<p class="doc-msg">${st.estimate_note}</p>` : ''}
       ${est ? html`<div class="sign"><span>Approved by</span><span>Date</span></div>` : st.pay_note ? html`<p><b>How to pay:</b> ${st.pay_note}</p>` : ''}
       ${st.terms ? html`<p class="muted">${st.terms}</p>` : ''}
-      ${!est ? html`<p class="thanks">Thank you for your business.</p>` : ''}
+      ${!est && thanks ? html`<p class="thanks doc-msg">${thanks}</p>` : ''}
     </footer>
   </article>`;
 }

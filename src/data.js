@@ -9,7 +9,7 @@ export class Bad extends Error {
   }
 }
 
-export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos', 'expenses', 'receipts'];
+export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos', 'expenses', 'receipts', 'prices'];
 export const JOB_STATUS = ['request', 'estimate', 'scheduled', 'in_progress', 'done', 'canceled'];
 const JSON_COLS = { clients: ['tags'], crews: ['members'], jobs: ['items', 'people'], invoices: ['items'] };
 const OFFICE = ['owner', 'supervisor'];
@@ -92,6 +92,9 @@ const username = (v) => {
   return v;
 };
 
+// What a price is charged per. Keep in step with UNITS in app/js/views/prices.js.
+export const PRICE_UNITS = ['each', 'inch', 'foot', 'hour', 'sqft', 'yard', 'visit'];
+
 const RULES = {
   users: { username, name: str(80), role: oneOf('owner', 'supervisor', 'lead', 'crew'), phone: str(40), color: color(), active: bool },
   services: { name: str(60), color: color(false), sort: int(0, 1000) },
@@ -112,17 +115,20 @@ const RULES = {
   expenses: { date: date(false), vendor: str(160), category: str(80), amount: int(-1e12, 1e12), notes: str(1000) },
   receipts: { invoice_id: id(true), client_id: id(true), date: date(), amount: int(-1e12, 1e12),
     fee: int(-1e12, 1e12), method: str(60), type: str(40), reference: str(100) },
+  prices: { name: str(80), unit: oneOf(...PRICE_UNITS), price: int(0, 1e9), min: int(0, 1e9), service_id: id(true), notes: str(300), sort: int(0, 10000) },
 };
 
 const REQUIRED = {
   users: ['username', 'name', 'role'], services: ['name', 'color'], crews: ['name'], clients: ['name'],
   places: ['client_id'], jobs: ['client_id'], invoices: ['client_id', 'issued'], times: ['user_id', 'start'], photos: [],
-  expenses: ['date', 'category', 'amount'], receipts: ['amount'],
+  expenses: ['date', 'category', 'amount'], receipts: ['amount'], prices: ['name', 'unit'],
 };
 
 const SETTINGS = {
   company: str(100), phone: str(40), email: str(120), address: str(200), tax: num(0, 30),
   terms: str(1500), pay_note: str(500), due_days: int(0, 120),
+  // Invoice editor: extra lines and messages printed on invoices and estimates.
+  website: str(120), license: str(80), invoice_note: str(1000), estimate_note: str(1000), estimate_days: int(1, 365),
   logo: (v) => {
     v = String(v ?? '');
     if (v && !/^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(v)) throw new Bad('Use a PNG, JPG, WebP or SVG logo.');
@@ -215,7 +221,7 @@ export async function sync(env, user, since) {
   if (crew) since = 0;
   const tables = TABLES.filter(t => {
     if (t === 'expenses') return user.role === 'owner';
-    if (t === 'receipts' || t === 'invoices') return !field;
+    if (t === 'receipts' || t === 'invoices' || t === 'prices') return !field;
     return true;
   });
   const stmts = tables.map((t) => (field && t === 'times'
@@ -345,7 +351,7 @@ export async function save(env, user, ops) {
     if (t === 'expenses' && (set.category === '' || set.amount === 0)) throw new Bad('Enter a category and a nonzero amount.');
     permit(user, t, op.new ? 'add' : 'edit', existing, set, rowId);
 
-    if ('name' in set && !set.name && ['clients', 'services', 'crews', 'users'].includes(t)) throw new Bad('Add a name.');
+    if ('name' in set && !set.name && ['clients', 'services', 'crews', 'users', 'prices'].includes(t)) throw new Bad('Add a name.');
     if (t === 'jobs' || t === 'invoices') {
       if (op.new || 'items' in set || 'tax' in set) {
         if (t === 'invoices' && existing?.source_tax != null &&

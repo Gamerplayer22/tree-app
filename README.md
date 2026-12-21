@@ -12,7 +12,7 @@ a username and password, as **owner**, **supervisor** or **crew**.
 | Map | Every house. Pins are red (request), orange (in process) or green (all good), or colored by service. Filter by service (Tree work, EAB injections, Lawn…). Street or satellite view, with a list of what's in view. |
 | Schedule | A week (who goes where each day) or the whole month at once. The office can drag a job to another day. |
 | Stats | Money invoiced and collected, work done by service, and everyone's hours. Office only. |
-| Settings | Your account. The owner also sets company details (printed on invoices), the team and crews, services, data import, spreadsheet export and backups. |
+| Settings | Your account. The owner also runs the **Invoice editor** (company details, messages, payment and terms printed on invoices and estimates, with a live preview), the **Price list** (e.g. EAB injection, $9 per inch, $150 minimum; supervisors can read it), the team and crews, services, data import, spreadsheet export and backups. |
 
 Who can do what:
 
@@ -51,7 +51,7 @@ Home). The owner can reset anyone; a supervisor can reset crew and crew leads.
 Setting the new password signs that person out everywhere and clears the request.
 The answer on the sign-in screen is the same whether or not the username exists.
 
-These changes require migrations 0003, 0005 and 0006. Apply local migrations with
+These changes require migrations 0003 and 0005 to 0008 (0008 adds the price list). Apply local migrations with
 `npm run db:local` when updating an existing checkout. Apply remote migrations
 before deploying the updated Worker.
 

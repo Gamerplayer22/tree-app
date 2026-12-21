@@ -482,6 +482,31 @@ await step('a supervisor cannot reset the owner, change roles, or reset through 
   assert.equal((await lead('POST', 'password', { id: ids2.sup, password: 'hacked12345' })).status, 403);
 });
 
+await step('price list: owner edits, supervisor reads, crew leads and crews never see it', async () => {
+  const pid = id('pr');
+  const r = await owner('POST', 'save', { ops: [{ t: 'prices', id: pid, new: true, set: { name: 'EAB injection', unit: 'inch', price: 900, min: 15000, notes: 'DBH' } }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.rows.prices[0].price, 900);
+  assert.equal((await owner('POST', 'save', { ops: [{ t: 'prices', id: id('pr'), new: true, set: { name: 'Bad', unit: 'acre', price: 1 } }] })).status, 400, 'unknown unit');
+  assert.ok((await sup2('GET', 'sync?since=0')).data.data.prices.some((p) => p.id === pid), 'supervisor reads prices');
+  assert.equal((await sup2('POST', 'save', { ops: [{ t: 'prices', id: pid, set: { price: 1 } }] })).status, 403, 'supervisor cannot edit');
+  assert.equal((await lead('GET', 'sync?since=0')).data.data.prices, undefined, 'crew lead gets no prices');
+  assert.equal((await lead('POST', 'save', { ops: [{ t: 'prices', id: pid, set: { price: 1 } }] })).status, 403);
+  assert.equal((await owner('POST', 'save', { ops: [{ t: 'prices', id: pid, del: true }] })).status, 200);
+});
+
+await step('invoice editor wording is saved for the office and hidden from field roles', async () => {
+  const set = { website: 'www.example.com', license: 'Licensed and insured', invoice_note: 'Thanks!', estimate_note: 'Sign to approve.', estimate_days: 45 };
+  const r = await owner('POST', 'save', { ops: [{ t: 'settings', set }] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.rows.settings.estimate_days, 45);
+  assert.equal(r.data.rows.settings.invoice_note, 'Thanks!');
+  assert.equal((await sup2('POST', 'save', { ops: [{ t: 'settings', set: { invoice_note: 'x' } }] })).status, 403);
+  const field = (await lead('GET', 'sync?since=0')).data.data.settings;
+  assert.equal(field.invoice_note, undefined);
+  assert.equal(field.website, undefined);
+});
+
 for (const [s, name, msg] of results) console.log(`${s === 'ok' ? '✓' : '✗'} ${name}${msg ? ` — ${msg}` : ''}`);
 const failed = results.filter(([s]) => s !== 'ok').length;
 console.log(failed ? `\n${failed} failed` : `\nall ${results.length} passed`);
