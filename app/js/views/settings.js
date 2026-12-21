@@ -23,6 +23,16 @@ export default {
     </div>`;
   },
   on: {
+    backup: (el) => busy(el, async () => {
+      const { backup } = await import('../backup.js');
+      toast('Preparing backup. Keep this tab open.');
+      try {
+        await backup();
+        toast('Backup prepared.');
+      } catch (err) {
+        if (err.name !== 'AbortError') throw err;
+      }
+    }),
     'add-user': () => openSheet(userSheet(null)),
     'edit-user': (el) => openSheet(userSheet(el.dataset.id)),
     'add-crew': () => openSheet(crewSheet(null)),
@@ -456,7 +466,7 @@ function dataTab() {
   </section>
   <section class="panel narrow">
     <header class="panel-head"><h2>Backup</h2></header>
-    <p class="muted">Download everything (clients, jobs, invoices, hours, settings) as one file. Passwords are never included.</p>
-    <a class="btn" href="/api/export" download>${ic('download', 18)}<span>Download a backup</span></a>
+    <p class="muted">The ZIP includes records, photos and thumbnails. Passwords are excluded. Store it securely. For large backups use desktop Chrome or Edge.</p>
+    <button type="button" class="btn primary" data-act="backup">${ic('download', 18)}<span>Save ZIP with photos</span></button> <a class="btn" href="/api/export" download>Records only (JSON)</a>
   </section>`;
 }

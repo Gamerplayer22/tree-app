@@ -1,4 +1,4 @@
-// All company data lives here, in memory and on the device (IndexedDB), so screens
+// All company data lives here, in memory, so screens
 // open instantly. sync() asks the server only for what changed since last time.
 import { api } from './api.js';
 import { today, byText } from './util.js';
@@ -27,59 +27,8 @@ const cached = (key, make) => {
   return memo.get(key);
 };
 
-// ---- device storage ----
-let idbOpen;
-function idb() {
-  idbOpen ||= new Promise((resolve, reject) => {
-    const req = indexedDB.open('tree-app', 1);
-    req.onupgradeneeded = () => req.result.createObjectStore('kv');
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-  return idbOpen;
-}
-async function idbDo(mode, fn) {
-  const d = await idb();
-  return new Promise((resolve, reject) => {
-    const tx = d.transaction('kv', mode);
-    const req = fn(tx.objectStore('kv'));
-    tx.oncomplete = () => resolve(req?.result);
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-let persistTimer;
-function persist() {
-  clearTimeout(persistTimer);
-  persistTimer = setTimeout(() => {
-    const snap = { me: state.me, rev: state.rev, settings: state.settings, tables: {} };
-    for (const t of TABLES) snap.tables[t] = [...db[t].values()];
-    idbDo('readwrite', (s) => s.put(snap, 'snap')).catch(() => {});
-  }, 800);
-}
-
-// me: the signed-in person (or null when offline: then take whoever used this device last).
-export async function loadCache(me) {
-  try {
-    const snap = await idbDo('readonly', (s) => s.get('snap'));
-    if (!snap?.me || (me && (snap.me.id !== me.id || snap.me.role !== me.role))) return false;
-    if (!me) state.me = snap.me;
-    for (const t of TABLES) for (const row of snap.tables[t] || []) db[t].set(row.id, row);
-    state.settings = snap.settings || {};
-    state.rev = snap.rev || 0;
-    state.ready = true;
-    changed();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function forget() {
-  for (const t of TABLES) db[t].clear();
-  Object.assign(state, { me: null, rev: 0, settings: {}, ready: false });
-  try { await idbDo('readwrite', (s) => s.clear()); } catch { /* nothing stored */ }
-}
+// Keep working data in this authenticated tab only. Remove legacy snapshots.
+try { indexedDB.deleteDatabase('tree-app'); } catch { /* storage disabled */ }
 
 // ---- talking to the server ----
 function apply(data = {}) {
@@ -105,10 +54,8 @@ export function sync() {
       const wasOffline = state.offline;
       state.offline = false;
       // A different person, or a new role, sees different data: start over with a full download.
-      if (state.rev && res.me && state.me && (res.me.id !== state.me.id || res.me.role !== state.me.role)) {
-        state.me = res.me;
-        state.rev = 0;
-        again = true;
+      if (res.me && state.me && (res.me.id !== state.me.id || res.me.role !== state.me.role)) {
+        location.reload();
         return;
       }
       if (res.me) state.me = res.me;
@@ -124,7 +71,6 @@ export function sync() {
       state.ready = true;
       if (res.data || wasOffline || first) {
         changed();
-        persist();
       }
     } catch (err) {
       if (err.status === 0 && !state.offline) {
@@ -152,7 +98,6 @@ export async function save(ops) {
   const res = await api.post('save', { ops: Array.isArray(ops) ? ops : [ops] });
   apply(res.rows);
   changed();
-  persist();
   sync();
   return res.rows;
 }
@@ -161,7 +106,6 @@ export async function uploadPhoto(form) {
   const res = await api.post('photos', form);
   apply(res.rows);
   changed();
-  persist();
   return res.rows;
 }
 
@@ -169,7 +113,6 @@ export async function clock(action, jobId = null) {
   const res = await api.post('clock', { action, job_id: jobId });
   apply(res.rows);
   changed();
-  persist();
   return res.rows;
 }
 

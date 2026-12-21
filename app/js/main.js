@@ -4,7 +4,7 @@ import { html, raw, fmtHours, fmtClock } from './util.js';
 import { icon } from './icons.js';
 import { api, whenSignedOut } from './api.js';
 import {
-  state, sync, loadCache, forget, onChange, isOffice, openTime, clock,
+  state, sync, onChange, isOffice, openTime, clock,
 } from './store.js';
 import { morph, openSheet, closeSheet, currentSheet, inSheet, toast, fail, busy, avatar, roleName, go } from './ui.js';
 import { showLogin } from './views/login.js';
@@ -45,17 +45,12 @@ async function boot() {
     if (res.me) return enter(res.me);
     showLogin(root, res, enter);
   } catch (err) {
-    // Offline: open with what this device saved last time.
-    if (err.status === 0 && (await loadCache(null))) return enter(state.me, true);
-    root.innerHTML = String(html`<main class="auth"><div class="auth-card"><h1>Can’t reach the app</h1><p class="muted">${err.message}</p><button class="btn primary big" onclick="location.reload()">Try again</button></div></main>`);
+    root.innerHTML = String(html`<main class="auth"><div class="auth-card"><h1>Can’t reach the app</h1><p class="muted">${err.message}</p><button class="btn primary big" data-act="retry">Try again</button></div></main>`);
   }
 }
 
-async function enter(me, offline = false) {
-  if (!offline) {
-    state.me = me;
-    await loadCache(me);
-  }
+async function enter(me) {
+  state.me = me;
   if (!started) {
     started = true;
     onChange(() => {
@@ -73,16 +68,16 @@ async function enter(me, offline = false) {
   }
   shell();
   await route();
-  if (!offline) await sync();
+  await sync();
 }
 
-async function signedOut() {
-  closeSheet(true);
-  current.view?.leave?.();
-  current = { name: '', view: null, p: null };
-  await forget();
-  const res = await api.get('me').catch(() => ({ me: null, setup: false }));
-  showLogin(root, res, enter);
+const sessions = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tree-session') : null;
+sessions?.addEventListener('message', () => location.reload());
+window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+
+function signedOut() {
+  sessions?.postMessage('logout');
+  location.reload();
 }
 
 // ---- the frame: sidebar on wide screens, tab bar on phones ----
@@ -120,7 +115,7 @@ function paintTop() {
   const v = current.view;
   morph(top, html`<div class="top-title">
       <h1>${v.title(current.p)}</h1>
-      ${state.offline ? html`<span class="offline" title="Changes can’t be saved until you’re back online">Offline</span>` : ''}
+      ${state.offline ? html`<span class="offline" role="status">Offline · Can’t save</span>` : ''}
     </div>
     <div class="top-actions">${v.actions?.(current.p) || ''}${clockPill()}</div>`);
 }
@@ -185,6 +180,7 @@ async function route() {
 
 // ---- clicks, typing and forms, for every screen and sheet ----
 const GLOBAL = {
+  retry: () => location.reload(),
   'close-sheet': () => closeSheet(),
   job: (el) => openJob(el.dataset.id),
   'new-job': (el) => newJob({ client_id: el.dataset.client || '', date: el.dataset.date || '', service_id: el.dataset.service || '' }),

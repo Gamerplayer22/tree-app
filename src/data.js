@@ -171,6 +171,25 @@ function shape(t, row, user) {
   return row;
 }
 
+// Assigning a crew expands its members into jobs.people. Use the same scope
+// for sync, photo reads, and replies to edits, including after reassignment.
+const assigned = "SELECT * FROM jobs WHERE deleted = 0 AND EXISTS (SELECT 1 FROM json_each(jobs.people) WHERE value = ?)";
+const crewScope = {
+  jobs: 'id IN (SELECT id FROM mine)',
+  clients: 'id IN (SELECT client_id FROM mine)',
+  places: `EXISTS (SELECT 1 FROM mine WHERE mine.client_id = places.client_id
+    AND (mine.place_id = places.id OR (mine.place_id IS NULL AND places.id =
+      (SELECT p.id FROM places p WHERE p.client_id = mine.client_id AND p.deleted = 0 ORDER BY p.rowid LIMIT 1))))`,
+  photos: "owner = 'jobs' AND owner_id IN (SELECT id FROM mine)",
+};
+
+function scoped(db, t, user, filter = '1', args = []) {
+  if (user.role === 'crew' && crewScope[t]) {
+    return db.prepare(`WITH mine AS (${assigned}) SELECT * FROM ${t} WHERE ${crewScope[t]} AND ${filter}`).bind(user.id, ...args);
+  }
+  return db.prepare(`SELECT * FROM ${t} WHERE ${filter}`).bind(...args);
+}
+
 // ---- sync: everything that changed since the device last asked -------------
 export async function sync(env, user, since) {
   const db = env.DB;
@@ -182,10 +201,13 @@ export async function sync(env, user, since) {
   }
   if (since === rev && since > 0) return { rev, me: meShape(user) };
   const crew = user.role === 'crew';
+  // A replacement snapshot drops former assignments and includes previously
+  // unchanged addresses when a new job is assigned.
+  if (crew) since = 0;
   const tables = TABLES.filter((t) => !(crew && t === 'invoices'));
   const stmts = tables.map((t) => (crew && t === 'times'
     ? db.prepare('SELECT * FROM times WHERE rev > ? AND user_id = ?').bind(since, user.id)
-    : db.prepare(`SELECT * FROM ${t} WHERE rev > ?${since ? '' : ' AND deleted = 0'}`).bind(since)));
+    : scoped(db, t, user, since ? 'rev > ?' : 'deleted = 0', since ? [since] : [])));
   stmts.push(db.prepare('SELECT k, v FROM settings WHERE rev > ?').bind(since));
   const results = await db.batch(stmts);
   const out = { rev, me: meShape(user), full: since === 0, reset, data: {} };
@@ -263,7 +285,8 @@ export async function save(env, user, ops) {
     }
     if (!has(RULES, t)) throw new Bad('Unknown kind of record.');
     const rowId = op.id ? id()(op.id) : randomId();
-    const existing = op.new ? null : await db.prepare(`SELECT * FROM ${t} WHERE id = ? AND deleted = 0`).bind(rowId).first();
+    const existing = op.new ? null : await scoped(db, t, user, 'id = ? AND deleted = 0', [rowId]).first();
+    if (!op.new && !existing && user.role === 'crew') throw new Bad('This record is unavailable.', 403);
     if (!op.new && !existing) throw new Bad('That was changed or removed by someone else. Refresh and try again.', 409);
 
     if (op.del) {
@@ -361,7 +384,7 @@ async function readBack(db, user, touched, settingsTouched) {
   const rows = {};
   for (const [t, set] of Object.entries(touched)) {
     const list = [...set];
-    const res = await db.prepare(`SELECT * FROM ${t} WHERE id IN (${list.map(() => '?').join(', ')})`).bind(...list).all();
+    const res = await scoped(db, t, user, `id IN (${list.map(() => '?').join(', ')})`, list).all();
     rows[t] = res.results.map((row) => shape(t, row, user));
   }
   if (settingsTouched) {
@@ -404,7 +427,7 @@ export async function addPhoto(env, user, form) {
 
 export async function photoFile(env, user, photoId, size) {
   if (!env.PHOTOS || !/^[A-Za-z0-9]{6,40}$/.test(photoId) || !['f', 't'].includes(size)) return null;
-  const row = await env.DB.prepare('SELECT id FROM photos WHERE id = ? AND deleted = 0').bind(photoId).first();
+  const row = await scoped(env.DB, 'photos', user, 'id = ? AND deleted = 0', [photoId]).first();
   if (!row) return null;
   return env.PHOTOS.get(`${size}/${photoId}`);
 }
@@ -419,6 +442,9 @@ export async function clock(env, user, body) {
     if (open) return readBack(db, user, { times: new Set([open.id]) });
     rowId = randomId();
     const jobId = id(true)(body.job_id);
+    if (jobId && user.role === 'crew' && !await scoped(db, 'jobs', user, 'id = ?', [jobId]).first()) {
+      throw new Bad('Choose an assigned job.', 403);
+    }
     await db.batch([bump, db.prepare(`INSERT INTO times (id, user_id, job_id, start, rev) VALUES (?, ?, ?, ?, ${REV})`).bind(rowId, user.id, jobId, Date.now())]);
   } else if (body?.action === 'out') {
     if (!open) throw new Bad('You aren’t clocked in.');

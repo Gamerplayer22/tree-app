@@ -269,6 +269,31 @@ await step('photos are served to signed-in people only', async () => {
   assert.equal((await stranger('GET', `photo/${crewPhoto}/f`)).status, 401);
 });
 
+await step('crew data and photo access follow assignments in both directions', async () => {
+  const other = await owner('POST', 'photos', photoForm('jobs', 'cp-job-1'));
+  const otherId = other.data.rows.photos[0].id;
+  const first = (await crew('GET', 'sync?since=0')).data;
+  assert.deepEqual(first.data.jobs.map(j => j.id), [ids.job]);
+  assert.deepEqual(first.data.clients.map(c => c.id), [ids.client]);
+  assert.deepEqual(first.data.places.map(p => p.id), [ids.place]);
+  assert.deepEqual(first.data.photos.map(p => p.id), [crewPhoto]);
+  for (const size of ['f', 't']) {
+    assert.equal((await crew('GET', `photo/${otherId}/${size}`)).status, 404);
+    assert.equal((await crew('GET', `photo/${crewPhoto}/${size}`)).status, 200);
+  }
+  const assign = people => owner('POST', 'save', { ops: [{ t: 'jobs', id: ids.job, set: { people } }] });
+  await assign([]);
+  const next = (await crew('GET', `sync?since=${first.rev}`)).data;
+  assert.equal(next.full, true);
+  for (const t of ['jobs', 'clients', 'places', 'photos']) assert.deepEqual(next.data[t], []);
+  assert.equal((await crew('GET', `photo/${crewPhoto}/f`)).status, 404);
+  assert.equal((await crew('POST', 'save', { ops: [{ t: 'photos', id: crewPhoto, del: true }] })).status, 403);
+  await assign([ids.crewUser]);
+  const back = (await crew('GET', `sync?since=${next.rev}`)).data;
+  assert.equal(back.data.photos[0].id, crewPhoto);
+  assert.equal(back.data.clients[0].id, ids.client);
+});
+
 await step('only the office or the photographer can delete a photo', async () => {
   const mine = await owner('POST', 'photos', photoForm('clients', ids.client));
   const ownerPhoto = mine.data.rows.photos[0].id;

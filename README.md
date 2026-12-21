@@ -99,3 +99,20 @@ Outside services:
 
 - Map tiles come from OpenStreetMap (streets) and Esri (satellite).
 - New addresses are looked up with OpenStreetMap's Nominatim, so the street address is sent to them. If an address can't be found, use **Set on map** on the client page.
+
+### What stays on a phone
+An open tab can show the last synced records during a signal loss. Opening or
+reloading the app requires a connection and a valid session. Saves, clock
+changes and photo uploads also require a connection. Sign out before sharing
+a device and use a device screen lock. Crew sync replaces the assigned records
+on changes, including when an assignment is removed. Free-text notes and
+photos on assigned work are visible to crew, so keep prices out of them.
+
+### Owner backups
+In Settings → Import and backup, save the ZIP on a trusted computer. It
+contains records.json and both R2 object paths (f/ and t/) for each active
+photo. Keep a protected copy outside Cloudflare. JSON alone omits the images.
+For large exports use desktop Chrome or Edge. The ZIP is a data export, not
+a database restore. It excludes passwords and sessions. Keep D1 recovery
+available and test recovery on a separate database and bucket before launch.
+The CanopyPin importer is for the old app only.

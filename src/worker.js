@@ -85,7 +85,7 @@ async function signedIn(req, env, url, path, post, body, user) {
       const obj = await photoFile(env, user, pic[1], pic[2]);
       if (!obj) return new Response('Not found', { status: 404 });
       return new Response(obj.body, {
-        headers: { 'content-type': obj.httpMetadata?.contentType || 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' },
+        headers: { 'content-type': obj.httpMetadata?.contentType || 'image/jpeg', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' },
       });
     }
     switch (path) {
