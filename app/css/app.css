@@ -1546,7 +1546,9 @@ body, .main { background: #fff; }
 html body :is(.panel-head h2, .home-grid h2, .record .block h3, .block h3, .mm-map h2, .assignments .day-date + .day-progress ~ h2, .mm-map .mm-head h2, .pool h3, .day-panel .panel-head h2) {
   font-size: var(--t-sec); font-weight: 650; letter-spacing: -.02em; line-height: 1.3; color: var(--ink);
 }
-
+html body :is(.row-btn .grow b, .client-row .grow b, .dir-list .client-row .grow b, .agenda .job-customer b, .wday .sj-name, .request-row .grow b) {
+  font-size: var(--t-row); font-weight: 600; letter-spacing: -.012em; line-height: 1.35;
+}
 html body :is(.row-btn .grow .muted, .row-btn .muted, .client-row .grow .muted, .dir-list .client-row .grow .muted, .agenda .job-customer > span, .wday .sj-where, .row-meta small, .home-grid .row-btn .muted, .home-grid .row-meta small) {
   font-size: var(--t-sub); line-height: 1.4;
 }
