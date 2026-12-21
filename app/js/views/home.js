@@ -34,6 +34,7 @@ export default {
   count: () => (isOffice() ? null : plural(jobsOn(today()).filter(visibleJob).length, 'job')),
   actions: () => (isOffice()
     ? html`<button class="btn primary add home-add" type="button" aria-label="New job" data-act="new-job" data-date="${viewDay()}">${ic('plus', 20)}<span>New job</span><span class="short">Job</span></button>
+      ${queue === 'addPerson' ? html`<button class="btn primary add queue-add" type="button" aria-label="New lead" data-act="new-lead">${ic('plus', 20)}<span>New lead</span><span class="short">Lead</span></button>` : ''}
       ${queue === 'invoice' ? html`<a class="billing-link" href="#/stats">Money Map ${ic('right', 16)}</a>` : ''}`
     : isLead() ? html`<button class="btn primary add" type="button" aria-label="New lead" data-act="new-lead">${ic('addPerson', 22)}<span>New lead</span><span class="short">Lead</span></button>` : ''),
   render: () => (isOffice() ? officeHome() : crewHome()),
