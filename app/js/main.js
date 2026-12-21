@@ -101,7 +101,7 @@ function shell() {
   root.innerHTML = String(html`<div class="shell">
     <header class="toolbar">
       <div class="toolbar-in">
-        <a class="brand" href="#/"><span class="brand-mark">${raw(icon('tree', 24))}</span><span id="brand"></span></a>
+        <a class="brand" href="#/"><span class="brand-mark">${raw(icon('tree', 30))}</span><span id="brand"></span></a>
         <nav aria-label="Main">${navLinks('nav-link')}</nav>
         <div class="account" id="account"></div>
       </div>
@@ -113,21 +113,21 @@ function shell() {
   </div>`);
 }
 
-function clockPill() {
+function shiftButton() {
   const open = openTime();
   if (open) {
     return html`<button class="clock on" type="button" data-act="clock" title="On the clock since ${fmtClock(open.start)}">
-      <i class="pulse" aria-hidden="true"></i><span>${fmtHours(Date.now() - open.start)} h</span><span class="sr"> on the clock. Clock out</span></button>`;
+      <i class="pulse" aria-hidden="true"></i><span>Clock out</span><small>${fmtHours(Date.now() - open.start)}</small></button>`;
   }
-  return html`<button class="clock" type="button" data-act="clock">${raw(icon('clock', 16))}<span>Clock in</span></button>`;
+  return html`<button class="clock" type="button" ${raw(state.ready ? '' : 'disabled')} data-act="clock">${raw(icon('clock', 24))}<span>Clock in</span></button>`;
 }
 
 function paintTop() {
   const top = document.getElementById('top');
   if (!top || !current.view) return;
   const v = current.view;
-  morph(document.getElementById('account'), html`${clockPill()}
-    <a href="#/settings" aria-label="Your account" title="${state.me.name} · ${roleName(state.me.role)}">${avatar(state.me.id, 36)}</a>`);
+  morph(document.getElementById('account'), html`${shiftButton()}
+    <a href="#/settings" aria-label="Your account" title="${state.me.name} · ${roleName(state.me.role)}">${avatar(state.me.id, 42)}</a>`);
   const heading = !['home', 'map'].includes(current.name);
   morph(top, html`${state.offline ? html`<div class="offline" role="status">Offline · Changes can’t be saved. Reconnect and try again.</div>` : ''}
     ${heading ? html`<div class="page-heading"><h1>${current.name === 'clients' ? 'Clients' : v.title(current.p)}</h1>${v.actions?.(current.p) || ''}</div>` : ''}`);
