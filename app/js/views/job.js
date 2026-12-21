@@ -1,3 +1,4 @@
+import { finalInvoice } from '../balances.js';
 // One job, from request to estimate, schedule, work, done and invoice.
 // Opens as a dialog from anywhere (Home, a client, the map, the schedule).
 import {
@@ -303,7 +304,7 @@ function nextAction(job) {
         lines.push(btn('finish', 'Mark done', 'check'));
         break;
       case 'done':
-        if (!inv.length) lines.push(btn('create-invoice', 'Create invoice', 'invoice'));
+        if (!inv.some(finalInvoice)) lines.push(btn('create-invoice', 'Create invoice', 'invoice'));
         lines.push(btn('not-done', 'Undo completion', 'undo', 'ghost'));
         break;
       case 'canceled':

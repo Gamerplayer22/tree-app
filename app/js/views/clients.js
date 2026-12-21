@@ -4,7 +4,7 @@ import {
   html, raw, uid, fold, digits, relDay, fmtDay, money, placeLine, placeFull, mapsLink, phoneLink, plural,
 } from '../util.js';
 import {
-  db, save, isOffice, clients, placesOf, jobsOf, invoicesOf, clientStage, clientServices, services, changed, photosOfClient,
+  db, save, isOffice, clients, placesOf, jobsOf, invoicesOf, invoiceBalance, clientStage, clientServices, services, changed, photosOfClient,
 } from '../store.js';
 import {
   openSheet, closeSheet, busy, toast, confirmBox, stageDot, svcDot, jobLabel, empty, ic, STAGE, go,
@@ -150,7 +150,7 @@ function clientRecord(c) {
   const invs = office ? invoicesOf(c.id) : [];
   const tel = phoneLink(c.phone);
   const svc = [...clientServices(c.id)];
-  const owed = invs.filter((i) => i.status === 'unpaid').reduce((s, i) => s + i.total, 0);
+  const owed = invs.reduce((s, i) => s + invoiceBalance(i), 0);
 
   const jobRow = (j) => html`<li data-key="${j.id}"><button class="row-btn" type="button" data-act="job" data-id="${j.id}">${svcDot(j.service_id)}
     <span class="grow"><b>${j.title || db.services.get(j.service_id)?.name || 'Job'}</b><span class="muted">${j.date ? relDay(j.date) : j.status === 'request' ? 'Requested' : 'No day yet'}${j.no ? ` · ${docNo(j.no)}` : ''}</span></span>
@@ -211,7 +211,7 @@ function clientRecord(c) {
       <h3>Invoices <span class="count">${invs.length}</span></h3>
       <ul class="rows">${invs.map((i) => html`<li data-key="${i.id}"><button class="row-btn" type="button" data-act="open-invoice" data-id="${i.id}">${ic('invoice', 18)}
         <span class="grow"><b>${docNo(i.no)}</b><span class="muted">${fmtDay(i.issued)}</span></span>
-        <span class="row-meta"><span class="pay pay-${payState(i)}">${payLabel(i)}</span><small>${money(i.total)}</small></span></button></li>`)}</ul>
+        <span class="row-meta"><span class="pay pay-${payState(i)}">${payLabel(i)}</span><small>${money(invoiceBalance(i) || i.total)}</small></span></button></li>`)}</ul>
     </section>` : ''}
   </article>`;
 }

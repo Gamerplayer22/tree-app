@@ -60,6 +60,19 @@ To check the server, start `npm run dev` on a fresh database, then in a second t
 npm test
 ```
 
+## Stats → Money Map
+
+Apply migration 0004 before running this version. Use `npm run db:local` for
+local development and `npm run db:remote` before a future deployment.
+
+The office can select a due window or overdue age to open individual invoices.
+Ready to invoice shows completed job values before any progress billing. Check
+prior charges before creating the final invoice. Period filters only change
+business activity. Billed revenue excludes identifiable tax and deposits.
+Collections follow payment dates and include refunds. Only the owner can
+manage expenses, see fees and net cash flow, or export detail rows to CSV.
+Cash flow covers recorded entries only.
+
 ## Move your CanopyPin data
 
 1. In CanopyPin open **Settings** and choose **Download full backup (.json)**.
@@ -67,7 +80,10 @@ npm test
 3. Check the preview: who's who on the team, and whether to copy the company details. Then press **Import everything**.
 
 It brings over clients, addresses (with their map spots), jobs, open estimates and
-requests, plant-health visits, invoices (totals kept to the cent), clocked shifts and crews.
+requests, plant-health visits, invoices, payments, processing fees, expenses, clocked shifts and crews.
+Older imports require the original backup to recover transaction details.
+Back up current data and review changes first, since a reimport updates matching
+records. Undated payments reduce balances but have no activity period.
 Importing the same file again updates instead of duplicating.
 Afterwards, give your team passwords in **Settings → Team and crews**.
 

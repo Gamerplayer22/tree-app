@@ -3,7 +3,7 @@ import {
   docNo,
   html, raw, uid, today, addDays, fmtDate, money2, totals, toCents, centsInput, placeFull,
 } from '../util.js';
-import { db, state, save, placeOfJob, firstPlace } from '../store.js';
+import { db, state, save, placeOfJob, firstPlace, invoiceBalance, invoicesOfJob } from '../store.js';
 import { openSheet, closeSheet, busy, toast, confirmBox, ic, empty } from '../ui.js';
 import { payState, payLabel } from './job.js';
 
@@ -11,17 +11,23 @@ const METHODS = ['Cash', 'Check', 'Card', 'Bank transfer', 'Other'];
 
 export async function createInvoice(job) {
   if (!job) return;
+  const prior = invoicesOfJob(job.id).filter(i => i.status !== 'void');
+  if (prior.length && !(await confirmBox('This job already has an invoice.', {
+    detail: 'Review previous invoices and deposits. Enter only the remaining billable work on the new invoice.',
+    yes: 'Start blank invoice'
+  }))) return;
+  const items = prior.length ? [] : job.items || [];
   const id = uid();
   const days = Number(state.settings.due_days);
   await save({
     t: 'invoices', id, new: true,
     set: {
-      job_id: job.id, client_id: job.client_id, items: job.items || [], tax: job.tax ?? (Number(state.settings.tax) || 0),
+      job_id: job.id, client_id: job.client_id, items, tax: job.tax ?? (Number(state.settings.tax) || 0),
       issued: today(), due: days ? addDays(today(), days) : null, status: 'unpaid',
     },
   });
-  toast((job.items || []).length ? 'Invoice created.' : 'Invoice created. Add what the work cost.');
-  openInvoice(id, !(job.items || []).length);
+  toast(items.length ? 'Invoice created.' : 'Invoice created. Add what the work cost.');
+  openInvoice(id, !items.length);
 }
 
 export function openInvoice(id, edit = false) {
@@ -44,7 +50,7 @@ function invoiceSheet(id, startEditing) {
     const i = inv();
     if (!i) return empty('This invoice was removed.');
     if (s.editing) return editForm(s);
-    return html`${s.paying ? payForm(s) : ''}<div class="paper">${doc('invoice', i)}</div>`;
+    return html`${s.paying ? payForm(s, i) : ''}<div class="paper">${doc('invoice', i)}</div>`;
   };
   s.foot = () => {
     const i = inv();
@@ -53,7 +59,7 @@ function invoiceSheet(id, startEditing) {
     if (s.paying) return '';
     return html`<button class="btn ghost danger" type="button" data-act="delete">${ic('trash', 18)}<span>Delete</span></button>
       <button class="btn" type="button" data-act="edit">${ic('edit', 18)}<span>Edit</span></button>
-      ${i.status === 'paid' ? html`<button class="btn" type="button" data-act="unpay">Mark unpaid</button>` : html`<button class="btn" type="button" data-act="pay">${ic('cash', 18)}<span>Mark paid</span></button>`}
+      ${i.status === 'void' || i.ledger_paid ? '' : i.status === 'paid' ? html`<button class="btn" type="button" data-act="unpay">Mark unpaid</button>` : html`<button class="btn" type="button" data-act="pay">${ic('cash', 18)}<span>Mark paid</span></button>`}
       <button class="btn primary" type="button" data-act="print">${ic('print', 18)}<span>Print</span></button>`;
   };
   s.on = {
@@ -90,6 +96,7 @@ function invoiceSheet(id, startEditing) {
       s.update();
     },
     'pay-save': (el) => busy(el, async () => {
+      if (s.pay.date > today()) return toast('Choose today or an earlier payment date.');
       await save({ t: 'invoices', id, set: { status: 'paid', paid: s.pay.date || today(), paid_how: s.pay.how } });
       s.paying = false;
       toast('Marked paid.');
@@ -125,12 +132,12 @@ function invoiceSheet(id, startEditing) {
   return s;
 }
 
-function payForm(s) {
+function payForm(s, i) {
   return html`<div class="pay-box">
-    <p><b>Record a payment</b></p>
+    <p><b>Record a payment of ${money2(invoiceBalance(i))}</b></p>
     <div class="grid2">
       <label class="field"><span>How</span><select name="how" data-in="pay">${METHODS.map((m) => html`<option${raw(m === s.pay.how ? ' selected' : '')}>${m}</option>`)}</select></label>
-      <label class="field"><span>Paid on</span><input type="date" name="date" value="${s.pay.date}" data-in="pay"></label>
+      <label class="field"><span>Paid on</span><input type="date" name="date" max="${today()}" value="${s.pay.date}" data-in="pay"></label>
     </div>
     <div class="row-end"><button class="btn" type="button" data-act="pay-cancel">Cancel</button><button class="btn primary" type="button" data-act="pay-save">Mark paid</button></div>
   </div>`;
@@ -204,6 +211,9 @@ function doc(kind, rec) {
       <tfoot>
         ${rec.tax ? html`<tr><td colspan="3">Subtotal</td><td class="num">${money2(t.sub)}</td></tr><tr><td colspan="3">Tax (${rec.tax}%)</td><td class="num">${money2(t.tax)}</td></tr>` : ''}
         <tr class="total"><td colspan="3">Total</td><td class="num">${money2(t.total)}</td></tr>
+        ${!est && rec.status === 'unpaid' && invoiceBalance(rec) < t.total && rec.issued <= today() ? html`
+          <tr><td colspan="3">Payments and credits</td><td class="num">${money2(t.total - invoiceBalance(rec))}</td></tr>
+          <tr class="total"><td colspan="3">Balance due</td><td class="num">${money2(invoiceBalance(rec))}</td></tr>` : ''}
         ${!est && rec.status === 'paid' ? html`<tr class="paid"><td colspan="3">Paid ${fmtDate(rec.paid)}${rec.paid_how ? ` · ${rec.paid_how}` : ''}</td><td class="num">${money2(t.total)}</td></tr>` : ''}
       </tfoot>
     </table>

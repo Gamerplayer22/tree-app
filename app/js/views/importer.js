@@ -1,5 +1,6 @@
 // Turns a CanopyPin backup file (Settings → Download full backup) into this app's
 // records. Ids are kept, so importing the same file twice updates instead of duplicating.
+import { signedPayment } from '../balances.js';
 import { iso, totals } from '../util.js';
 
 const PALETTE = ['#1e6a4b', '#257de0', '#c2569b', '#94601c', '#6a4ce2', '#0e7c86', '#b5482b', '#5f6b66', '#8a6d00', '#2f4858'];
@@ -90,7 +91,7 @@ export function convert({ company, data }, { services, people, me }) {
   const mapUsers = (ids) => [...new Set((ids || []).map((id) => userMap.get(id)).filter(Boolean))];
   const crewsById = new Map(live(data.crews).map((c) => [c.id, c]));
   const crewPeople = (crewId) => mapUsers(crewsById.get(crewId)?.memberIds || []);
-  const out = { users: [], crews: [], clients: [], places: [], jobs: [], invoices: [], times: [], settings: {}, skipped: {} };
+  const out = { users: [], crews: [], clients: [], places: [], jobs: [], invoices: [], expenses: [], receipts: [], times: [], settings: {}, skipped: {} };
   const skip = (what) => { out.skipped[what] = (out.skipped[what] || 0) + 1; };
 
   // people
@@ -215,31 +216,75 @@ export function convert({ company, data }, { services, people, me }) {
   }
   const jobIds = new Set(out.jobs.map((j) => j.id));
 
+  // CanopyPin may mirror payments on both an invoice and the payments ledger.
+  // Match one mirror per entry, preserving separate identical receipts.
+  const mirrors = new Map(), ids = new Set(), byInvoice = new Map();
+  function payment(p, inv, index) {
+    const id = p.id || `legacy_${inv.id}_${index}`;
+    const invoice_id = inv?.id || p.invoiceId || null;
+    const amount = p.amountCents != null ? Math.round(Number(p.amountCents)) : cents(p.amount);
+    const date = day(p.date || p.at || p.createdAt || inv?.paidAt);
+    const method = text(p.method || 'manual');
+    const type = text(p.type || (amount < 0 ? 'refund' : 'payment'));
+    const key = JSON.stringify([invoice_id, date, amount, method, type]);
+    const count = mirrors.get(key) || 0;
+    if (!inv) mirrors.set(key, count + 1);
+    else if (count) { mirrors.set(key, count - 1); return; }
+    if (ids.has(id)) return;
+    ids.add(id);
+    const row = { id, invoice_id, client_id: p.clientId || inv?.clientId || null, date,
+      amount, method, type, fee: p.feeCents != null ? Math.round(Number(p.feeCents)) : cents(p.fee), reference: text(p.reference) };
+    out.receipts.push(row);
+    if (!byInvoice.has(invoice_id)) byInvoice.set(invoice_id, []);
+    byInvoice.get(invoice_id).push(row);
+  }
+  for (const p of live(data.payments)) payment(p);
+  for (const e of live(data.expenses)) {
+    const date = day(e.date);
+    if (!date) { skip('expenses without a date'); continue; }
+    out.expenses.push({ id: e.id, date, category: text(e.category || 'Other'), vendor: text(e.vendor),
+      amount: e.amountCents != null ? Math.round(Number(e.amountCents)) : cents(e.amount), notes: text(e.notes) });
+  }
+
   // invoices: totals must match CanopyPin to the cent
   const METHOD = { cash: 'Cash', check: 'Check', cheque: 'Check', card: 'Card', credit: 'Card', ach: 'Bank transfer', bank: 'Bank transfer', transfer: 'Bank transfer' };
+  const taxExempt = new Set(live(data.clients).filter(c => c.taxExempt).map(c => c.id));
   for (const inv of live(data.invoices)) {
     if (!clientIds.has(inv.clientId)) { skip('invoices without a client'); continue; }
     let items = lines(inv.lines);
-    let itax = Number(inv.taxRate) || 0;
-    const want = Number.isFinite(Number(inv.totalCents)) && inv.totalCents !== null ? Math.round(Number(inv.totalCents)) : cents(inv.total);
+    let itax = inv.kind === 'deposit' || taxExempt.has(inv.clientId) ? 0 : Number(inv.taxRate ?? tax) || 0;
     const t = totals(items, itax);
-    if (Number.isFinite(want) && want !== t.total) {
-      items = [...items];
-      if (t.tax) items.push({ d: `Sales tax ${itax}%`, q: 1, p: t.tax });
-      const diff = want - (t.sub + t.tax);
-      if (diff) items.push({ d: 'Adjustment', q: 1, p: diff });
+    const discount = inv.discountCents ?? cents(inv.discount);
+    const surcharge = inv.surchargeCents ?? cents(inv.surcharge);
+    const beforeTax = t.sub - Number(discount) + Number(surcharge);
+    const lineTax = items.reduce((sum, line, n) => sum + (inv.lines[n].taxable === false ? 0
+      : Math.round(Math.round(line.q * line.p) * itax / 100)), 0);
+    const want = inv.totalCents != null && Number.isFinite(Number(inv.totalCents)) ? Math.round(Number(inv.totalCents))
+      : inv.total == null ? beforeTax + Number(inv.taxCents ?? lineTax) : cents(inv.total);
+    const sourceTax = inv.taxCents != null ? Number(inv.taxCents) : lineTax ? Math.max(0, want - beforeTax) : 0;
+    if (discount || surcharge || want !== t.total || sourceTax !== t.tax) {
+      if (discount) items.push({ d: 'Discount', q: 1, p: -Number(discount) });
+      if (surcharge) items.push({ d: 'Surcharge', q: 1, p: Number(surcharge) });
+      if (sourceTax) items.push({ d: 'Sales tax', q: 1, p: sourceTax });
+      const diff = want - beforeTax - sourceTax;
+      if (diff) items.push({ d: items.length ? 'Adjustment' : 'Work', q: 1, p: diff });
       itax = 0;
     }
-    const paid = inv.status === 'paid';
-    const pay = (inv.payments || [])[0];
-    const paidSoFar = (inv.payments || []).reduce((s, p) => s + (Number(p.amountCents) || cents(p.amount)), 0);
+    (inv.payments || []).forEach((p, i) => { if (p && !p.deletedAt) payment(p, inv, i); });
+    const entries = byInvoice.get(inv.id) || [];
+    const paidSoFar = entries.reduce((s, p) => s + signedPayment(p), 0);
+    const paid = entries.length ? paidSoFar >= want : inv.status === 'paid';
+    const pay = entries.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0];
     out.invoices.push({
       id: inv.id, no: text(inv.number), job_id: jobIds.has(inv.jobId) ? inv.jobId : null, client_id: inv.clientId,
       items, tax: itax, issued: day(inv.issueDate || inv.createdAt) || iso(), due: day(inv.dueDate),
-      status: paid ? 'paid' : ['void', 'voided', 'canceled'].includes(inv.status) ? 'void' : 'unpaid',
-      paid: paid ? day(inv.paidAt || pay?.at) : null,
+      kind: inv.status === 'draft' ? 'draft' : inv.kind || 'final',
+      source_tax: sourceTax,
+      ledger_paid: paid && entries.length ? 1 : 0,
+      status: ['draft', 'void', 'voided', 'canceled', 'cancelled'].includes(inv.status) ? 'void' : paid ? 'paid' : 'unpaid',
+      paid: paid ? day(inv.paidAt || pay?.date) : null,
       paid_how: paid ? METHOD[String(pay?.method || '').toLowerCase()] || (typeof pay?.method === 'string' ? pay.method : '') : '',
-      notes: !paid && paidSoFar ? `Paid so far: $${(paidSoFar / 100).toFixed(2)}` : '',
+      notes: '',
     });
   }
 

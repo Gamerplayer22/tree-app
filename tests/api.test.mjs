@@ -350,6 +350,49 @@ await step('owner can dismiss a request without creating a user', async () => {
   assert.ok(!data.users.some(u => u.name === 'Pat Jones'));
 });
 
+await step('Money Map keeps costs owner-only and imported payments out of crew data', async () => {
+  const supervisor = client();
+  const login = { username: id('manager'), password: crypto.randomUUID() };
+  const save = (who, op) => who('POST', 'save', { ops: [op] });
+  assert.equal((await save(owner, { t: 'users', new: true, password: login.password,
+    set: { username: login.username, name: 'Office', role: 'supervisor' } })).status, 200);
+  assert.equal((await supervisor('POST', 'login', login)).status, 200);
+  const expense = { t: 'expenses', id: id('exp'), new: true, set: { category: 'Fuel', date: '2026-11-01', amount: 100 } };
+  assert.equal((await save(owner, expense)).status, 200);
+  assert.equal((await save(owner, { ...expense, new: false, set: { amount: 101 } })).status, 200);
+  const payment = { t: 'receipts', rows: [{ id: id('pay'), amount: 501, fee: 25, date: '2026-11-01', invoice_id: ids.inv }] };
+  for (let n = 0; n < 2; n++) assert.equal((await owner('POST', 'import', payment)).data.imported, 1);
+  assert.equal((await save(owner, { t: 'receipts', id: payment.rows[0].id, del: true })).status, 403);
+  const backup = (await owner('GET', 'export')).data.data;
+  assert.equal(backup.receipts.length, 1);
+  assert.equal(backup.receipts[0].fee, 25);
+  assert.equal(backup.expenses[0].amount, 101);
+  for (const who of [supervisor, crew]) {
+    assert.equal((await save(who, expense)).status, 403);
+    assert.equal((await save(who, { t: 'expenses', id: expense.id, del: true })).status, 403);
+    assert.equal((await who('POST', 'import', payment)).status, 403);
+    assert.equal((await who('GET', 'export')).status, 403);
+    const data = (await who('GET', 'sync?since=0')).data.data;
+    assert.equal(data.expenses, undefined);
+    if (who === crew) assert.equal(data.receipts, undefined);
+    else {
+      assert.equal(data.receipts[0].amount, 501);
+      assert.equal(data.receipts[0].fee, undefined);
+    }
+  }
+  assert.equal((await save(owner, { t: 'expenses', id: expense.id, del: true })).status, 200);
+});
+
+await step('reimporting refunded payments can reopen an imported settlement', async () => {
+  const inv = { id: id('inv'), client_id: ids.client, issued: '2026-12-01', items: [{ d: 'Work', q: 1, p: 200 }] };
+  for (const status of ['paid','unpaid']) {
+    const row = { ...inv, status, ledger_paid: status === 'paid' ? 1 : 0 };
+    assert.equal((await owner('POST', 'import', { t: 'invoices', rows: [row] })).data.imported, 1);
+    const data = (await owner('GET', 'sync?since=0')).data.data;
+    assert.equal(data.invoices.find(i => i.id === inv.id).status, status);
+  }
+});
+
 await step('turning a person off signs them out', async () => {
   await owner('POST', 'save', { ops: [{ t: 'users', id: ids.crewUser, set: { active: false } }] });
   const r = await crew('GET', 'sync?since=0');

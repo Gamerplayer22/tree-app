@@ -1,9 +1,10 @@
 // All company data lives here, in memory, so screens
 // open instantly. sync() asks the server only for what changed since last time.
+import { appliedAmounts, settlement, finalInvoice } from './balances.js';
 import { api } from './api.js';
 import { today, byText } from './util.js';
 
-export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos'];
+export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos', 'expenses', 'receipts'];
 export const state = { me: null, rev: 0, accountRequests: [], settings: {}, v: 0, ready: false, offline: false };
 export const db = Object.fromEntries(TABLES.map((t) => [t, new Map()]));
 
@@ -144,6 +145,12 @@ export const crews = () => cached('crews', () => [...db.crews.values()].sort(byT
 export const clients = () => cached('clients', () => [...db.clients.values()].sort(byText('name')));
 export const placesOf = (clientId) => cached('placesBy', () => groupBy(db.places.values(), 'client_id')).get(clientId) || [];
 export const jobsOf = (clientId) => cached('jobsBy', () => groupBy(db.jobs.values(), 'client_id', byDateDesc)).get(clientId) || [];
+export function invoiceBalance(i) {
+  const now = today();
+  if (i.status === 'void' || i.issued > now) return 0;
+  const amounts = cached('payments-' + now, () => appliedAmounts(db.receipts.values(), now));
+  return settlement(i, amounts, now).amount;
+}
 export const invoicesOf = (clientId) => cached('invBy', () => groupBy(db.invoices.values(), 'client_id', (a, b) => b.issued.localeCompare(a.issued))).get(clientId) || [];
 export const invoicesOfJob = (jobId) => cached('invByJob', () => groupBy(db.invoices.values(), 'job_id')).get(jobId) || [];
 export const jobsOn = (day) => cached('jobsByDay', () => groupBy([...db.jobs.values()].filter((j) => j.date && j.status !== 'canceled'), 'date', byTime)).get(day) || [];
@@ -180,7 +187,7 @@ export function jobStage(job) {
     case 'done': {
       if (!isOffice()) return 'good';
       const invs = invoicesOfJob(job.id).filter((i) => i.status !== 'void');
-      return !invs.length || invs.some((i) => i.status === 'unpaid') ? 'process' : 'good';
+      return !invs.some(finalInvoice) || invs.some(invoiceBalance) ? 'process' : 'good';
     }
     default:
       return null;
@@ -201,7 +208,7 @@ function stages() {
       if (place) byPlace.set(place.id, worse(byPlace.get(place.id), s));
     }
     for (const inv of db.invoices.values()) {
-      if (inv.status !== 'unpaid' || inv.job_id) continue;
+      if (!invoiceBalance(inv) || inv.job_id) continue;
       byClient.set(inv.client_id, worse(byClient.get(inv.client_id), 'process'));
       const place = firstPlace(inv.client_id);
       if (place) byPlace.set(place.id, worse(byPlace.get(place.id), 'process'));

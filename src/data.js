@@ -9,7 +9,7 @@ export class Bad extends Error {
   }
 }
 
-export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos'];
+export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos', 'expenses', 'receipts'];
 export const JOB_STATUS = ['request', 'estimate', 'scheduled', 'in_progress', 'done', 'canceled'];
 const JSON_COLS = { clients: ['tags'], crews: ['members'], jobs: ['items', 'people'], invoices: ['items'] };
 const OFFICE = ['owner', 'supervisor'];
@@ -109,11 +109,15 @@ const RULES = {
   },
   times: { user_id: id(), job_id: id(true), start: int(0, 1e14), end: int(0, 1e14, true), note: str(500) },
   photos: { note: str(300) },
+  expenses: { date: date(false), vendor: str(160), category: str(80), amount: int(-1e12, 1e12), notes: str(1000) },
+  receipts: { invoice_id: id(true), client_id: id(true), date: date(), amount: int(-1e12, 1e12),
+    fee: int(-1e12, 1e12), method: str(60), type: str(40), reference: str(100) },
 };
 
 const REQUIRED = {
   users: ['username', 'name', 'role'], services: ['name', 'color'], crews: ['name'], clients: ['name'],
   places: ['client_id'], jobs: ['client_id'], invoices: ['client_id', 'issued'], times: ['user_id', 'start'], photos: [],
+  expenses: ['date', 'category', 'amount'], receipts: ['amount'],
 };
 
 const SETTINGS = {
@@ -161,6 +165,7 @@ function shape(t, row, user) {
     if (user.role === 'owner') out.username = row.username;
     return out;
   }
+  if (t === 'receipts' && user.role !== 'owner') delete row.fee;
   if (t === 'jobs' && user.role === 'crew') {
     row.items = row.items.map(({ d, q }) => ({ d, q }));
     delete row.total;
@@ -204,7 +209,11 @@ export async function sync(env, user, since) {
   // A replacement snapshot drops former assignments and includes previously
   // unchanged addresses when a new job is assigned.
   if (crew) since = 0;
-  const tables = TABLES.filter((t) => !(crew && t === 'invoices'));
+  const tables = TABLES.filter(t => {
+    if (t === 'expenses') return user.role === 'owner';
+    if (t === 'receipts' || t === 'invoices') return !crew;
+    return true;
+  });
   const stmts = tables.map((t) => (crew && t === 'times'
     ? db.prepare('SELECT * FROM times WHERE rev > ? AND user_id = ?').bind(since, user.id)
     : scoped(db, t, user, since ? 'rev > ?' : 'deleted = 0', since ? [since] : [])));
@@ -287,6 +296,8 @@ export async function save(env, user, ops) {
       continue;
     }
     if (!has(RULES, t)) throw new Bad('Unknown kind of record.');
+    if (t === 'receipts') throw new Bad('Imported transactions are read-only.', 403);
+    if (t === 'expenses' && user.role !== 'owner') throw new Bad('Only the owner can manage expenses.', 403);
     const rowId = op.id ? id()(op.id) : randomId();
     const existing = op.new ? null : await scoped(db, t, user, 'id = ? AND deleted = 0', [rowId]).first();
     if (!op.new && !existing && user.role === 'crew') throw new Bad('This record is unavailable.', 403);
@@ -301,11 +312,15 @@ export async function save(env, user, ops) {
     }
 
     const set = cleanFields(t, op.set);
+    if (t === 'invoices' && 'status' in set) set.ledger_paid = 0;
+    if (t === 'expenses' && (set.category === '' || set.amount === 0)) throw new Bad('Enter a category and a nonzero amount.');
     permit(user, t, op.new ? 'add' : 'edit', existing, set, rowId);
 
     if ('name' in set && !set.name && ['clients', 'services', 'crews', 'users'].includes(t)) throw new Bad('Add a name.');
     if (t === 'jobs' || t === 'invoices') {
       if (op.new || 'items' in set || 'tax' in set) {
+        if (t === 'invoices' && existing?.source_tax != null &&
+          (set.items !== undefined && set.items !== existing.items || set.tax !== undefined && set.tax !== existing.tax)) set.source_tax = null;
         set.total = lineTotal(set.items ?? existing?.items ?? '[]', set.tax ?? existing?.tax ?? 0);
       }
     }
@@ -476,7 +491,8 @@ function safe(rule, v) {
 }
 
 // ---- import (owner): many rows at once, keeping their ids so a second import updates instead of duplicating
-const IMPORT_EXTRA = { jobs: { no: str(40), created: int(0, 1e14) }, invoices: { no: str(40) }, clients: { created: int(0, 1e14) } };
+const IMPORT_EXTRA = { jobs: { no: str(40), created: int(0, 1e14) }, invoices: { no: str(40), kind: v => ['deposit', 'progress', 'draft'].includes(v) ? v : 'final',
+  ledger_paid: v => v === 1 ? 1 : 0, source_tax: v => v == null ? null : int(0, 1e12)(v) }, clients: { created: int(0, 1e14) } };
 
 export async function importRows(env, user, body) {
   if (user.role !== 'owner') throw new Bad('Only the owner can import.', 403);
@@ -522,9 +538,9 @@ export async function importRows(env, user, body) {
 
   const allCols = ['id', ...cols, ...(t === 'jobs' || t === 'invoices' ? ['total'] : [])];
   const update = allCols.filter((c) => c !== 'id' && !(t === 'users' && c === 'active'));
-  // A paid invoice stays paid when an older backup is imported again.
-  const sticky = (c) => (t === 'invoices' && ['status', 'paid', 'paid_how'].includes(c)
-    ? `${c} = CASE WHEN invoices.status = 'paid' THEN invoices.${c} ELSE excluded.${c} END`
+  // Preserve local settlements on reimport. Imported settlements can be reversed by a refund.
+  const sticky = (c) => (t === 'invoices' && ['status', 'paid', 'paid_how', 'ledger_paid'].includes(c)
+    ? `${c} = CASE WHEN invoices.status = 'paid' AND invoices.ledger_paid = 0 THEN invoices.${c} ELSE excluded.${c} END`
     : `${c} = excluded.${c}`);
   const stmts = [db.prepare("UPDATE meta SET v = v + 1 WHERE k = 'rev'")];
   // json_each lets one statement insert hundreds of rows; values already passed the rules above.

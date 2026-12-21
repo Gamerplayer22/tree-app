@@ -1,3 +1,4 @@
+@import './moneyMap.css';
 /* Tree App — one stylesheet. Shared controls and responsive top navigation. */
 @font-face {
   font-family: "Instrument Sans";
@@ -1010,4 +1011,36 @@ dialog.confirm form { display: grid; gap: 14px; }
   #print { display: block; }
   #print .doc { box-shadow: none; padding: 0; font-size: 11pt; border-radius: 0; }
   #print .doc-items tr { break-inside: avoid; }
+}
+
+/* Money Map */
+.stats .seg[role=tablist] { background: #e7ede9; }
+.stats .seg[role=tablist] button { min-height: 42px; padding: 0 19px; font-size: .98rem; font-weight: 600; }
+.stats .seg[role=tablist] [aria-pressed=true] { color: var(--brand); }
+.mm-warning { margin: 0 0 14px; font-size: .93rem; color: #7d4d10; }
+.mm-period select, .mm-summary select { width: auto; padding-right: 32px; }
+.mm-period select { padding-left: 34px; }
+.mm-period select, .mm-summary select, #mm-custom input { min-height: 42px; }
+.mm-details .mm-line { font-size: 1rem; }
+.mm-details .mm-line small { font-size: .88rem; }
+.mm-map .mm-switch button { min-height: 38px; font-size: .88rem; }
+.mm-map .mm-rank, .mm-map .mm-age, .mm-map .mm-link, .mm-map .mm-meta { font-size: .92rem; }
+.mm-map .mm-age { min-height: 46px; }
+.mm-map .mm-delta, .mm-map .mm-head { font-size: .86rem; }
+.mm-map .mm-head h2 { color: var(--ink); }
+.mm-map .mm-notes { font-size: .91rem; }
+@media(max-width: 620px) {
+  .stats .seg[role=tablist] { width: 100%; }
+  .stats .seg[role=tablist] button { padding: 0 7px; font-size: .88rem; flex: 1 0 auto; min-height: 46px; }
+  .mm-map .mm-meta { font-size: .82rem; }
+  .mm-map .mm-delta { font-size: .77rem; }
+  .mm-map .mm-head h2 { font-size: 1.08rem; }
+  .mm-map .mm-head { font-size: .78rem; }
+  .mm-map .mm-switch { margin-left: 0; }
+  .mm-map .mm-switch button { min-height: 44px; }
+  .mm-map .mm-period select { min-height: 44px; padding-right: 26px; }
+  .mm-map #mm-custom { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .mm-map #mm-custom input { min-width: 0; width: 100%; }
+  .mm-summary select { max-width: 100%; }
+  .mm-map .mm-age { grid-template-columns: 79px minmax(0,1fr) auto; font-size: .86rem; }
 }

@@ -1,3 +1,4 @@
+import { finalInvoice } from '../balances.js';
 // Home: today's projects, then what's waiting on an estimate or an invoice.
 // Crews see their own day, what's coming up, and their hours.
 import {
@@ -6,7 +7,7 @@ import {
   plural, weekStart, parseDay, totals,
 } from '../util.js';
 import {
-  db, state, isOwner, isOffice, jobsOn, visibleJob, invoicesOfJob, placeOfJob, clientName, userName, save, isMine, changed,
+  db, state, isOwner, isOffice, jobsOn, visibleJob, invoiceBalance, invoicesOfJob, placeOfJob, clientName, userName, save, isMine, changed,
 } from '../store.js';
 import { svcDot, people, jobLabel, empty, ic, avatar, busy, toast } from '../ui.js';
 import { payState, payLabel } from './job.js';
@@ -137,9 +138,9 @@ function officeHome() {
   const tj = daily.filter(j => !status || j.status === status);
   const needEstimate = jobs.filter((j) => j.status === 'request').sort((a, b) => (a.created || 0) - (b.created || 0));
   const waiting = jobs.filter((j) => j.status === 'estimate').sort((a, b) => String(a.est_sent || '').localeCompare(String(b.est_sent || '')));
-  const ready = jobs.filter((j) => j.status === 'done' && !invoicesOfJob(j.id).some((i) => i.status !== 'void')).sort((a, b) => String(a.done || '').localeCompare(String(b.done || '')));
-  const unpaid = [...db.invoices.values()].filter((i) => i.status === 'unpaid').sort((a, b) => String(a.due || a.issued).localeCompare(String(b.due || b.issued)));
-  const unpaidTotal = unpaid.reduce((sum, i) => sum + (i.total || 0), 0);
+  const ready = jobs.filter((j) => j.status === 'done' && !invoicesOfJob(j.id).some(finalInvoice)).sort((a, b) => String(a.done || '').localeCompare(String(b.done || '')));
+  const unpaid = [...db.invoices.values()].filter(invoiceBalance).sort((a, b) => String(a.due || a.issued).localeCompare(String(b.due || b.issued)));
+  const unpaidTotal = unpaid.reduce((sum, i) => sum + invoiceBalance(i), 0);
   const lim = (which) => (show[which] ? Infinity : 5);
   const estRows = [...needEstimate.map((j) => ['need', j]), ...waiting.map((j) => ['wait', j])];
   const invRows = [...ready.map((j) => ['ready', j]), ...unpaid.map((i) => ['unpaid', i])];
@@ -178,7 +179,7 @@ function officeHome() {
             </div></li>`
           : html`<li data-key="${x.id}"><button class="row-btn" type="button" data-act="open-invoice" data-id="${x.id}">${ic('invoice', 18)}
               <span class="grow"><b>${clientName(x.client_id)}</b><span class="muted">Invoice ${docNo(x.no)} · ${fmtDay(x.issued)}</span></span>
-              <span class="row-meta"><span class="pay pay-${payState(x)}">${payLabel(x)}</span><small>${money(x.total)}${x.due ? ` · due ${relDay(x.due)}` : ''}</small></span>
+              <span class="row-meta"><span class="pay pay-${payState(x)}">${payLabel(x)}</span><small>${money(invoiceBalance(x))}${x.due ? ` · due ${relDay(x.due)}` : ''}</small></span>
             </button></li>`))}
       </ul>${moreButton('inv', invRows.length, 5)}` : empty('No invoices waiting.'),
       unpaidTotal ? html`<span class="muted">Unpaid ${money(unpaidTotal)}</span>` : '', 'invoice')}

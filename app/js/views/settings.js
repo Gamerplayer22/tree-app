@@ -432,7 +432,7 @@ async function runImport() {
 async function importAll() {
   const { convert } = await import('./importer.js');
   const out = convert(imp.plan, { services: services(), people: imp.people, me: me() });
-  const order = [['users', 'people'], ['crews', 'crews'], ['clients', 'clients'], ['places', 'addresses'], ['jobs', 'jobs'], ['invoices', 'invoices'], ['times', 'clocked shifts']];
+  const order = [['users', 'people'], ['crews', 'crews'], ['clients', 'clients'], ['places', 'addresses'], ['jobs', 'jobs'], ['invoices', 'invoices'], ['receipts', 'payment entries'], ['expenses', 'expenses'], ['times', 'clocked shifts']];
   const result = {};
   for (const [t, label] of order) {
     const rows = out[t];
@@ -470,6 +470,7 @@ function dataTab() {
         <li><b>${live(d.clients).length}</b> clients, <b>${props.length}</b> addresses (${onMap} already on the map)</li>
         <li><b>${live(d.jobs).length}</b> jobs (${open} still open), plus open estimates and new requests</li>
         <li><b>${live(d.invoices).length}</b> invoices, totals kept to the cent</li>
+        <li><b>${live(d.expenses).length}</b> expenses, plus payment history</li>
         <li><b>${live(d.timeEntries).length}</b> clocked shifts, <b>${live(d.crews).length}</b> crews</li>
       </ul>
       ${imp.people.length ? html`<h3>People</h3>

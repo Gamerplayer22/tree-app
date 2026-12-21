@@ -2,10 +2,13 @@
 import {
   html, raw, today, addDays, addMonths, parseDay, iso, fmtDay, money, fmtHours, pad, fmtClock, plural,
 } from '../util.js';
-import { db, save, services, team, clientName, changed, userName, isOffice } from '../store.js';
+import { moneyBook, sumRows } from '../moneyBook.js';
+import { renderMoneyMap, expenseSheet } from './moneyMap.js';
+import { db, isOwner, save, services, team, clientName, changed, userName, isOffice } from '../store.js';
 import { ic, openSheet, closeSheet, busy, toast, confirmBox, empty, avatar } from '../ui.js';
 
-const ui = { period: 'month', tab: 'money', person: '' };
+const TABS = [['map', 'Money Map'], ['money', 'Invoices'], ['work', 'Work'], ['hours', 'Hours']];
+const ui = { period: 'month', tab: 'map', person: '' };
 const PERIODS = [['month', 'This month'], ['last', 'Last month'], ['year', 'This year'], ['12m', 'Last 12 months']];
 
 function range() {
@@ -23,25 +26,28 @@ const inRange = (day, [a, b]) => day && day >= a && day < b;
 export default {
   title: () => 'Stats',
   enter: (p) => {
-    if (p.q.tab) ui.tab = p.q.tab;
+    ui.tab = TABS.some(([id]) => id === p.q.tab) ? p.q.tab : 'map';
   },
+  actions: () => ui.tab === 'map' && isOwner() ? html`<button class="btn primary" data-act="expense">${ic('plus', 18)}Add expense</button>` : '',
+  after: renderMoneyMap,
   render: () => {
     if (!isOffice()) return empty('Stats are for the office.');
     const r = range();
     return html`<div class="stats">
       <div class="stats-bar">
         <div class="seg" role="tablist" aria-label="Stats">
-          ${[['money', 'Money'], ['work', 'Work'], ['hours', 'Hours']].map(([k, l]) => html`<button type="button" role="tab" data-act="tab" data-v="${k}" aria-selected="${ui.tab === k}" aria-pressed="${ui.tab === k}">${l}</button>`)}
+          ${TABS.map(([k, l]) => html`<button type="button" role="tab" data-act="tab" data-v="${k}" aria-selected="${ui.tab === k}" aria-pressed="${ui.tab === k}">${l}</button>`)}
         </div>
-        <div class="chips" role="group" aria-label="Period">
+        ${ui.tab === 'map' ? '' : html`<div class="chips" role="group" aria-label="Period">
           ${PERIODS.map(([k, l]) => html`<button type="button" class="chip" data-act="period" data-v="${k}" aria-pressed="${ui.period === k}">${l}</button>`)}
         </div>
-        <span class="muted small">${fmtDay(r[0], { month: 'short', day: 'numeric', year: 'numeric' })} – ${fmtDay(addDays(r[1], -1), { month: 'short', day: 'numeric', year: 'numeric' })}</span>
+        <span class="muted small">${fmtDay(r[0], { month: 'short', day: 'numeric', year: 'numeric' })} – ${fmtDay(addDays(r[1], -1), { month: 'short', day: 'numeric', year: 'numeric' })}</span>`}
       </div>
-      ${ui.tab === 'money' ? moneyTab(r) : ui.tab === 'work' ? workTab(r) : hoursTab(r)}
+      ${ui.tab === 'map' ? html`<div class="mm-map" data-key="money-map" data-keep></div>` : ui.tab === 'money' ? moneyTab(r) : ui.tab === 'work' ? workTab(r) : hoursTab(r)}
     </div>`;
   },
   on: {
+    expense: () => expenseSheet(),
     tab: (el) => {
       ui.tab = el.dataset.v;
       changed();
@@ -96,13 +102,14 @@ function monthsBack(n) {
 
 // ---- money ----
 function moneyTab(r) {
-  const invs = [...db.invoices.values()].filter((i) => i.status !== 'void');
+  const book = moneyBook(db, today());
+  const invs = [...db.invoices.values()].filter(i => book.states.has(i.id));
   const issued = invs.filter((i) => inRange(i.issued, r));
   const invoiced = issued.reduce((s, i) => s + i.total, 0);
-  const collected = invs.filter((i) => i.status === 'paid' && inRange(i.paid, r)).reduce((s, i) => s + i.total, 0);
-  const unpaid = invs.filter((i) => i.status === 'unpaid');
-  const unpaidSum = unpaid.reduce((s, i) => s + i.total, 0);
-  const late = unpaid.filter((i) => i.due && i.due < today());
+  const collected = sumRows(book.receipts.filter(i => inRange(i.date, r)));
+  const unpaid = book.open;
+  const unpaidSum = sumRows(unpaid);
+  const late = book.overdue;
 
   const bySvc = new Map();
   const byClient = new Map();
@@ -121,7 +128,7 @@ function moneyTab(r) {
   const topClients = [...byClient.entries()].sort((a, b) => b[1].value - a[1].value).slice(0, 8);
 
   return html`<div class="tiles">
-      ${tile('Invoiced', money(invoiced), plural(issued.length, 'invoice'))}
+      ${tile('Invoiced', money(invoiced), plural(issued.length, 'invoice') + ' · including tax')}
       ${tile('Collected', money(collected))}
       ${tile('Unpaid now', money(unpaidSum), late.length ? `${late.length} overdue` : plural(unpaid.length, 'invoice'))}
       ${tile('Average invoice', issued.length ? money(Math.round(invoiced / issued.length)) : '—')}
