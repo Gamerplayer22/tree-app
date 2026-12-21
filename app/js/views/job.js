@@ -1,5 +1,5 @@
 // One job, from request to estimate, schedule, work, done and invoice.
-// Opens as a side sheet from anywhere (Home, a client, the map, the schedule).
+// Opens as a dialog from anywhere (Home, a client, the map, the schedule).
 import {
   docNo,
   html, raw, uid, today, addDays, relDay, fmtTime, fmtDay, money, totals, toCents, centsInput,
@@ -268,7 +268,7 @@ function stepTrack(job) {
   if (job.status === 'canceled') return html`<p class="banner">This job was canceled.</p>`;
   const at = STEPS.findIndex(([k]) => k === job.status);
   return html`<ol class="steps" aria-label="Progress">
-    ${STEPS.map(([key, label], i) => html`<li class="${i < at ? 'past' : i === at ? 'now' : ''}"${raw(i === at ? ' aria-current="step"' : '')}><i></i><span>${label}</span></li>`)}
+    ${STEPS.map(([key, label], i) => html`<li class="${i < at ? 'past' : i === at ? 'now' : ''}"${raw(i === at ? ' aria-current="step"' : '')}><i>${i < at ? ic('check', 14) : i + 1}</i><span>${label}</span></li>`)}
   </ol>`;
 }
 
@@ -287,9 +287,9 @@ function nextAction(job) {
         lines.push(btn('approve', 'Skip estimate, schedule it', '', ''));
         break;
       case 'estimate':
-        lines.push(btn('approve', 'Client said yes', 'check'));
+        lines.push(btn('approve', 'Client approved', 'check'));
         lines.push(btn('print-estimate', 'Print estimate', 'print', ''));
-        lines.push(btn('decline', 'Client said no', '', 'ghost'));
+        lines.push(btn('decline', 'Declined', '', 'ghost'));
         break;
       case 'scheduled':
         if (!job.date) lines.push(html`<button class="btn primary" type="button" data-act="edit-job" data-focus="date">${ic('schedule', 18)}<span>Pick a day</span></button>`);
@@ -300,7 +300,7 @@ function nextAction(job) {
         break;
       case 'done':
         if (!inv.length) lines.push(btn('create-invoice', 'Create invoice', 'invoice'));
-        lines.push(btn('not-done', 'Not done yet', '', 'ghost'));
+        lines.push(btn('not-done', 'Undo completion', 'undo', 'ghost'));
         break;
       case 'canceled':
         lines.push(btn('reopen', 'Reopen job', 'undo', ''));
@@ -309,7 +309,7 @@ function nextAction(job) {
   } else if (mine) {
     if (job.status === 'scheduled' && job.date) lines.push(btn('start', 'Start job', 'play'));
     if (job.status === 'in_progress') lines.push(btn('finish', 'Mark done', 'check'));
-    if (job.status === 'done') lines.push(btn('not-done', 'Not done yet', '', 'ghost'));
+    if (job.status === 'done') lines.push(btn('not-done', 'Undo completion', 'undo', 'ghost'));
   }
   return lines.length ? html`<div class="next">${lines}</div>` : '';
 }
@@ -323,9 +323,10 @@ function viewJob(s, job) {
   const dir = mapsLink(place);
   const tel = phoneLink(client?.phone);
   return html`
-    ${stepTrack(job)}
-    <p class="job-when">${jobLabel(job)}${job.date ? html` · <b>${relDay(job.date)}</b>${job.time ? ` · ${fmtTime(job.time)}` : ''}${job.hours ? ` · ${job.hours} h` : ''}` : ''}</p>
-    ${nextAction(job)}
+    <div class="job-progress">${stepTrack(job)}
+    <div class="job-plan">
+    <p class="job-when">${ic('schedule', 18)}${jobLabel(job)}${job.date ? html` · <b>${relDay(job.date)}</b>${job.time ? ` · ${fmtTime(job.time)}` : ''}${job.hours ? ` · ${job.hours} h` : ''}` : ''}</p>
+    ${nextAction(job)}</div></div>
 
     <div class="job-cols">
     <section class="facts">
@@ -427,7 +428,7 @@ function editForm(s) {
   const office = isOffice();
   const t = totals(d.items, d.tax);
   const teamList = team();
-  return html`<form class="form" data-form="noop" autocomplete="off">
+  return html`<form class="form job-form" data-form="noop" autocomplete="off">
     ${clientPicker(s)}
 
     <fieldset class="field">
@@ -443,7 +444,7 @@ function editForm(s) {
     </label>
 
     ${office ? html`<fieldset class="field" id="jf-price">
-      <legend>Price</legend>
+      <legend>Estimate</legend>
       ${d.items.length ? html`<div class="item-rows">
         <div class="item-head" aria-hidden="true"><span>Description</span><span>Qty</span><span>Price</span><span></span></div>
         ${d.items.map((it, i) => html`<div class="item-row">

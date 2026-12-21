@@ -272,6 +272,15 @@ await step('photos are served to signed-in people only', async () => {
 await step('crew data and photo access follow assignments in both directions', async () => {
   const other = await owner('POST', 'photos', photoForm('jobs', 'cp-job-1'));
   const otherId = other.data.rows.photos[0].id;
+  const residence = await owner('POST', 'photos', photoForm('clients', ids.client));
+  const residenceId = residence.data.rows.photos[0].id;
+  const extra = await owner('POST', 'save', { ops: [
+    { t: 'places', new: true, set: { client_id: ids.client, address: 'Another property' } },
+    { t: 'jobs', new: true, set: { client_id: ids.client, title: 'Office only', status: 'request' } },
+  ] });
+  assert.equal(extra.status, 200);
+  assert.equal((await crew('GET', `photo/${residenceId}/t`)).status, 404);
+  assert.equal((await crew('POST', 'clock', { action: 'in', job_id: 'cp-job-1' })).status, 403);
   const first = (await crew('GET', 'sync?since=0')).data;
   assert.deepEqual(first.data.jobs.map(j => j.id), [ids.job]);
   assert.deepEqual(first.data.clients.map(c => c.id), [ids.client]);

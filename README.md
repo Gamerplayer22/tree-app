@@ -86,14 +86,14 @@ If you both changed the same lines, Git stops and asks which version to keep.
 
 ## How it's built
 
-- `app/`: the app people use. Plain JavaScript and CSS, no framework. `npm run build` bundles it into `dist/`. The whole app is about 64 KB gzipped; the first screen loads about 35 KB of it, plus a 30 KB font that's downloaded once.
+- `app/`: the app people use. Plain JavaScript and CSS, no framework. `npm run build` bundles it into `dist/`. The whole app is about 73 KB gzipped; the first screen loads about 40 KB of it, plus a 30 KB font that's downloaded once.
 - `src/`: the server (Cloudflare Worker): sign-in, permissions, and saving. Every rule about who can see or change what is checked here, not only in the app.
 - `migrations/`: the database tables.
 - `tests/api.test.mjs`: end-to-end checks of sign-in, roles, saving, clocking and import.
 
-Photos are shrunk on the phone before they're sent (about 1600 pixels, usually 200–400 KB) and kept in Cloudflare R2, with a small copy for the grids. Only signed-in people can see them.
+Photos are shrunk on the phone before they're sent (about 1600 pixels, usually 200–400 KB) and kept in Cloudflare R2, with a small copy for the grids. Crew can view photos on their assigned jobs. The office can also view client photos.
 
-Phones keep a copy of the data, so screens open instantly. Changes reach everyone within 30 seconds, or right away when the app comes back to the front.
+Open tabs keep a copy in memory for quick navigation. Changes reach everyone within 30 seconds, or right away when the app comes back to the front.
 
 Outside services:
 

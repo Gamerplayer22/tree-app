@@ -28,7 +28,7 @@ function toSchedule() {
 
 export default {
   title: () => 'Schedule',
-  actions: () => (isOffice() ? html`<button class="btn primary" type="button" data-act="new-job" data-date="${ui.mode === 'week' && ui.d >= today() ? ui.d : today()}">${ic('plus', 18)}<span class="hide-sm">New job</span></button>` : ''),
+  actions: () => (isOffice() ? html`<button class="btn primary" type="button" data-act="new-job" data-date="${ui.mode === 'week' && ui.d >= today() ? ui.d : today()}">${ic('plus', 18)}<span>New job</span></button>` : ''),
   enter: (p) => {
     ui.jump = true;
     if (p.q.d) ui.d = p.q.d;

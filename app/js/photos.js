@@ -89,6 +89,7 @@ export function openViewer(ids, start = 0) {
       box.close();
       return;
     }
+    box.dataset.photo = p.id;
     const job = p.owner === 'jobs' ? db.jobs.get(p.owner_id) : null;
     const canDelete = isOffice() || p.by === state.me.id;
     box.innerHTML = String(html`<div class="vw-top">

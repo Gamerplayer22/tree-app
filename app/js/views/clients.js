@@ -18,7 +18,7 @@ const PAGE = 60;
 
 export default {
   title: (p) => (p.id && db.clients.get(p.id) ? db.clients.get(p.id).name : 'Clients'),
-  actions: () => (isOffice() ? html`<button class="btn primary" type="button" data-act="new-client">${ic('plus', 18)}<span class="hide-sm">New client</span></button>` : ''),
+  actions: () => (isOffice() ? html`<button class="btn primary" type="button" data-act="new-client">${ic('plus', 18)}<span>New client</span></button>` : ''),
   enter: () => {
     ui.limit = PAGE;
   },
@@ -26,7 +26,7 @@ export default {
     const record = p.id ? db.clients.get(p.id) : null;
     return html`<div class="dir ${p.id ? 'has-record' : ''}">
       <div class="dir-list">${list(p.id)}</div>
-      <div class="dir-record">${p.id ? (record ? clientRecord(record) : empty('This client was removed.', '', html`<a class="btn sm" href="#/clients">Back to clients</a>`)) : html`<div class="pick-hint">${empty('Pick a client to see their jobs and invoices.')}</div>`}</div>
+      ${p.id ? html`<div class="dir-record">${record ? clientRecord(record) : empty('Client unavailable.', '', html`<a class="btn sm" href="#/clients">Back to clients</a>`)}</div>` : ''}
     </div>`;
   },
   on: {
@@ -99,6 +99,10 @@ function matches() {
   });
 }
 
+function monogram(c) {
+  return c.name.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+}
+
 function list(selected) {
   const found = matches();
   const counts = { request: 0, process: 0, good: 0 };
@@ -119,14 +123,16 @@ function list(selected) {
       </div>
       <p class="muted small" aria-live="polite">${plural(found.length, 'client')}</p>
     </div>
-    ${found.length ? html`<ul class="client-list">
+    ${found.length ? html`<div class="directory-head" aria-hidden="true"><span>Client</span><span>Phone</span><span>Services</span><span>Status</span></div><ul class="client-list">
       ${found.slice(0, ui.limit).map((c) => {
         const place = placesOf(c.id)[0];
         const svc = [...clientServices(c.id)];
         return html`<li data-key="${c.id}"><a class="client-row" href="#/clients/${c.id}"${raw(c.id === selected ? ' aria-current="true"' : '')}>
-          <i class="dot stage-${clientStage(c.id)}" title="${STAGE[clientStage(c.id)].label}"></i>
+          <span class="client-monogram">${monogram(c)}</span>
           <span class="grow"><b>${c.name}</b><span class="muted">${placeLine(place) || c.phone || ''}</span></span>
-          <span class="svcs">${svc.slice(0, 4).map((id) => svcDot(id))}</span>
+          <span class="dir-phone">${c.phone || '—'}</span>
+          <span class="dir-service">${svc.length ? svcDot(svc[0], true) : '—'}${svc.length > 1 ? html`<small>+${svc.length - 1}</small>` : ''}</span>
+          <span class="dir-status">${stageDot(clientStage(c.id))}</span>${ic('right', 17)}
         </a></li>`;
       })}
     </ul>
@@ -153,6 +159,7 @@ function clientRecord(c) {
   return html`<article class="record" data-key="rec-${c.id}">
     <a class="back" href="#/clients">${ic('left', 18)}<span>All clients</span></a>
     <header class="rec-head">
+      <span class="client-monogram">${monogram(c)}</span>
       <div>
         <h2>${c.name}</h2>
         <p>${stageDot(clientStage(c.id))}${c.status === 'inactive' ? html` <span class="muted">· Inactive</span>` : ''}${owed ? html` <span class="muted">· Owes ${money(owed)}</span>` : ''}</p>

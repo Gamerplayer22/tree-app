@@ -25,7 +25,7 @@ async function call(method, path, body) {
   let data = null;
   try { data = await res.json(); } catch { /* not JSON */ }
   if (!res.ok) {
-    if (res.status === 401 && path !== 'login' && path !== 'password') onSignedOut();
+    if (res.status === 401 && path !== 'login' && path !== 'password' && path !== 'logout') onSignedOut();
     throw new ApiError(data?.error || `The server had a problem (${res.status}). Try again.`, res.status);
   }
   return data;

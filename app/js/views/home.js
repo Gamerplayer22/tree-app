@@ -1,3 +1,4 @@
+import { landscape } from './landscape.js';
 // Home: today's projects, then what's waiting on an estimate or an invoice.
 // Crews see their own day, what's coming up, and their hours.
 import {
@@ -15,7 +16,6 @@ const show = { est: false, inv: false };
 
 export default {
   title: () => 'Home',
-  actions: () => (isOffice() ? html`<button class="btn primary" type="button" data-act="new-job">${ic('plus', 18)}<span class="hide-sm">New job</span></button>` : ''),
   render: () => (isOffice() ? officeHome() : crewHome()),
   on: {
     'show-more': (el) => {
@@ -44,7 +44,10 @@ export default {
 function greeting() {
   const h = new Date().getHours();
   const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
-  return html`<p class="hello"><b>${part}, ${state.me.name.split(' ')[0]}.</b> <span class="muted">${fmtDay(today(), { weekday: 'long', month: 'long', day: 'numeric' })}</span></p>`;
+  return html`<div class="hello">${landscape()}
+    <div><h1>${part}, ${state.me.name.split(' ')[0]}</h1>
+    <p>${ic('schedule', 16)}${fmtDay(today(), { weekday: 'long', month: 'long', day: 'numeric' })}</p></div>
+  </div>`;
 }
 
 function todayJobs() {
@@ -58,12 +61,13 @@ function jobCard(job, { actions = false } = {}) {
     <button class="job-open" type="button" data-act="job" data-id="${job.id}">
       <span class="job-time">${job.time ? fmtTime(job.time) : 'Any time'}</span>
       <span class="job-main">
-        <span class="job-l1">${svcDot(job.service_id)}<b>${clientName(job.client_id)}</b></span>
-        <span class="job-l2">${job.title || db.services.get(job.service_id)?.name || 'Job'}</span>
-        ${place ? html`<span class="job-l3">${placeLine(place)}</span>` : ''}
+        <span class="job-l1"><b>${clientName(job.client_id)}</b></span>
+        <span class="job-l2">${svcDot(job.service_id)}${job.title || db.services.get(job.service_id)?.name || 'Job'}</span>
+        ${place ? html`<span class="job-l3">${ic('pin', 14)}${placeLine(place)}</span>` : ''}
       </span>
-      <span class="job-side">${people(job.people || [], 3)}<span class="state state-${job.status}">${jobLabel(job)}</span></span>
+      <span class="job-side"><span class="state state-${job.status}">${jobLabel(job)}</span>${people(job.people || [], 3)}</span>
     </button>
+    ${actions && place?.notes ? html`<p class="site-info">${ic('alert', 17)}${place.notes}</p>` : ''}
     ${actions ? html`<div class="job-acts">
       ${dir ? html`<a class="btn" href="${dir}" target="_blank" rel="noopener">${ic('directions', 18)}<span>Directions</span></a>` : ''}
       ${job.status === 'scheduled' && isMine(job) ? html`<button class="btn primary" type="button" data-act="start" data-id="${job.id}">${ic('play', 18)}<span>Start</span></button>` : ''}
@@ -72,9 +76,9 @@ function jobCard(job, { actions = false } = {}) {
   </article>`;
 }
 
-function section(title, count, body, extra = '') {
+function section(title, count, body, extra = '', symbol = 'schedule') {
   return html`<section class="panel">
-    <header class="panel-head"><h2>${title}${count != null ? html` <span class="count">${count}</span>` : ''}</h2>${extra}</header>
+    <header class="panel-head"><h2>${ic(symbol, 20)}${title}${count != null ? html` <span class="count">${count}</span>` : ''}</h2>${extra}</header>
     ${body}
   </section>`;
 }
@@ -106,10 +110,11 @@ function officeHome() {
 
   return html`${greeting()}${onTheClock()}
   <div class="home-grid">
-    ${section('Today’s projects', tj.length, tj.length
+    ${section('Today’s jobs', tj.length, tj.length
       ? html`<div class="job-list">${tj.map((j) => jobCard(j))}</div>`
       : empty('Nothing scheduled today.', '', html`<a class="btn sm" href="#/schedule">Open the schedule</a>`),
-    html`<a class="link" href="#/schedule">Schedule ${ic('arrow', 16)}</a>`)}
+    html`<div class="day-actions"><a class="link" href="#/schedule">Schedule ${ic('arrow', 15)}</a>
+        <button class="btn primary" type="button" data-act="new-job">${ic('plus', 17)}New job</button></div>`)}
 
     <div class="stack">
       ${section('Awaiting estimates', estRows.length, estRows.length ? html`<ul class="rows">
@@ -120,23 +125,23 @@ function officeHome() {
             ? html`<span class="state state-request">Needs estimate</span><small>${ageText(j.created)}</small>`
             : html`<span class="state state-estimate">Sent, waiting</span><small>${j.est_sent ? relDay(j.est_sent) : ''}${j.total ? ` · ${money(j.total)}` : ''}</small>`}</span>
         </button></li>`)}
-      </ul>${moreButton('est', estRows.length, 5)}` : empty('No estimates waiting.'))}
+      </ul>${moreButton('est', estRows.length, 5)}` : empty('No estimates waiting.'), '', 'estimate')}
 
       ${section('Awaiting invoices', invRows.length, invRows.length ? html`<ul class="rows">
         ${invRows.slice(0, lim('inv')).map(([kind, x]) => (kind === 'ready'
           ? html`<li data-key="${x.id}"><div class="row-split">
               <button class="row-btn" type="button" data-act="job" data-id="${x.id}">${svcDot(x.service_id)}
                 <span class="grow"><b>${clientName(x.client_id)}</b><span class="muted">${x.title || 'Job'} · done ${relDay(x.done)}</span></span>
-                <span class="row-meta"><span class="state state-done">Ready to invoice</span><small>${money(totals(x.items, x.tax).total)}</small></span>
+                <span class="row-meta"><small>${money(totals(x.items, x.tax).total)}</small></span>
               </button>
-              <button class="btn sm" type="button" data-act="invoice" data-id="${x.id}">${ic('invoice', 16)}<span>Invoice</span></button>
+              <button class="btn sm" type="button" data-act="invoice" aria-label="Create invoice for ${clientName(x.client_id)}" data-id="${x.id}">${ic('invoice', 16)}<span>Create</span></button>
             </div></li>`
           : html`<li data-key="${x.id}"><button class="row-btn" type="button" data-act="open-invoice" data-id="${x.id}">${ic('invoice', 18)}
               <span class="grow"><b>${clientName(x.client_id)}</b><span class="muted">Invoice ${docNo(x.no)} · ${fmtDay(x.issued)}</span></span>
               <span class="row-meta"><span class="pay pay-${payState(x)}">${payLabel(x)}</span><small>${money(x.total)}${x.due ? ` · due ${relDay(x.due)}` : ''}</small></span>
             </button></li>`))}
       </ul>${moreButton('inv', invRows.length, 5)}` : empty('No invoices waiting.'),
-      unpaidTotal ? html`<span class="muted">Unpaid ${money(unpaidTotal)}</span>` : '')}
+      unpaidTotal ? html`<span class="muted">Unpaid ${money(unpaidTotal)}</span>` : '', 'invoice')}
     </div>
   </div>`;
 }
@@ -148,7 +153,8 @@ function ageText(ms) {
 }
 
 function crewHome() {
-  const tj = todayJobs();
+  const priority = (j) => j.status === 'in_progress' ? 0 : j.status === 'done' ? 2 : 1;
+  const tj = todayJobs().sort((a, b) => priority(a) - priority(b));
   const upcoming = [];
   for (let i = 1; i <= 7; i++) {
     const day = addDays(today(), i);
@@ -159,7 +165,7 @@ function crewHome() {
   const ms = mine.reduce((sum, t) => sum + ((t.end || Date.now()) - t.start), 0);
 
   return html`${greeting()}
-  <div class="home-grid">
+  <div class="home-grid field-day">
     ${section('Today', tj.length, tj.length
       ? html`<div class="job-list">${tj.map((j) => jobCard(j, { actions: true }))}</div>`
       : empty('No jobs for you today.', 'Check the schedule or ask your supervisor.'))}
@@ -170,7 +176,7 @@ function crewHome() {
           <span class="row-meta"><b>${relDay(j.date)}</b><small>${j.time ? fmtTime(j.time) : ''}</small></span></button></li>`)}
       </ul>` : empty('Nothing else this week.'))}
       ${section('My hours this week', null, html`<p class="big-num">${fmtHours(ms)}<small> h</small></p>
-        <p class="muted">${plural(mine.length, 'shift')} since Monday</p>`)}
+        <p class="muted">${plural(mine.length, 'shift')} since Monday</p>`, '', 'clock')}
     </div>
   </div>`;
 }

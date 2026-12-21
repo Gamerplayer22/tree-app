@@ -4,7 +4,7 @@ import { html, raw, fmtHours, fmtClock } from './util.js';
 import { icon } from './icons.js';
 import { api, whenSignedOut } from './api.js';
 import {
-  state, sync, onChange, isOffice, openTime, clock,
+  db, state, sync, onChange, isOffice, openTime, clock,
 } from './store.js';
 import { morph, openSheet, closeSheet, currentSheet, inSheet, toast, fail, busy, avatar, roleName, go } from './ui.js';
 import { showLogin } from './views/login.js';
@@ -41,6 +41,12 @@ boot();
 
 async function boot() {
   try {
+    // If sign-out started without a signal, revoke the cookie before
+    // restoring any session. No personal data is stored in this flag.
+    if (localStorage.getItem('signout-pending')) {
+      try { await api.post('logout'); } catch (err) { if (err.status !== 401) throw err; }
+      localStorage.removeItem('signout-pending');
+    }
     const res = await api.get('me');
     if (res.me) return enter(res.me);
     showLogin(root, res, enter);
@@ -54,6 +60,8 @@ async function enter(me) {
   if (!started) {
     started = true;
     onChange(() => {
+      const viewer = document.querySelector('dialog.viewer[open]');
+      if (viewer && !db.photos.has(viewer.dataset.photo)) viewer.close();
       paint();
       currentSheet()?.update();
     });
@@ -62,6 +70,10 @@ async function enter(me) {
     setInterval(() => document.visibilityState === 'visible' && paintTop(), 30000);
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && sync());
     window.addEventListener('online', () => sync());
+    window.addEventListener('offline', () => {
+      state.offline = true;
+      paintTop();
+    });
     if ('serviceWorker' in navigator && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
       navigator.serviceWorker.register('/sw.js').catch(() => {});
     }
@@ -80,23 +92,24 @@ function signedOut() {
   location.reload();
 }
 
-// ---- the frame: sidebar on wide screens, tab bar on phones ----
+// ---- top navigation ----
 function navLinks(cls) {
   return NAV.filter(([, , , office]) => !office || isOffice()).map(([name, label, ic]) => html`<a class="${cls}" href="#/${name === 'home' ? '' : name}" data-nav="${name}">${raw(icon(ic, 20))}<span>${label}</span></a>`);
 }
 
 function shell() {
   root.innerHTML = String(html`<div class="shell">
-    <aside class="side">
-      <div class="brand"><span class="brand-mark">${raw(icon('tree', 18))}</span><span class="brand-name" id="brand"></span></div>
-      <nav class="side-nav" aria-label="Main">${navLinks('nav-link')}</nav>
-      <a class="side-me" id="side-me" href="#/settings"></a>
-    </aside>
+    <header class="toolbar">
+      <div class="toolbar-in">
+        <a class="brand" href="#/"><span class="brand-mark">${raw(icon('tree', 24))}</span><span id="brand"></span></a>
+        <nav aria-label="Main">${navLinks('nav-link')}</nav>
+        <div class="account" id="account"></div>
+      </div>
+    </header>
     <div class="main">
-      <header class="top" id="top"></header>
+      <div id="top"></div>
       <main id="view" class="view" tabindex="-1"></main>
     </div>
-    <nav class="tabs" aria-label="Main">${navLinks('tab')}</nav>
   </div>`);
 }
 
@@ -113,22 +126,24 @@ function paintTop() {
   const top = document.getElementById('top');
   if (!top || !current.view) return;
   const v = current.view;
-  morph(top, html`<div class="top-title">
-      <h1>${v.title(current.p)}</h1>
-      ${state.offline ? html`<span class="offline" role="status">Offline · Can’t save</span>` : ''}
-    </div>
-    <div class="top-actions">${v.actions?.(current.p) || ''}${clockPill()}</div>`);
+  morph(document.getElementById('account'), html`${clockPill()}
+    <a href="#/settings" aria-label="Your account" title="${state.me.name} · ${roleName(state.me.role)}">${avatar(state.me.id, 36)}</a>`);
+  const heading = !['home', 'map'].includes(current.name);
+  morph(top, html`${state.offline ? html`<div class="offline" role="status">Offline · Changes can’t be saved. Reconnect and try again.</div>` : ''}
+    ${heading ? html`<div class="page-heading"><h1>${current.name === 'clients' ? 'Clients' : v.title(current.p)}</h1>${v.actions?.(current.p) || ''}</div>` : ''}`);
 }
 
 function paint() {
   if (!current.view) return;
   const brand = document.getElementById('brand');
   if (brand) brand.textContent = state.settings.company || 'Tree App';
-  const meLink = document.getElementById('side-me');
-  if (meLink) morph(meLink, html`${avatar(state.me.id, 30)}<span><b>${state.me.name}</b><small>${roleName(state.me.role)}</small></span>`);
   document.title = `${current.view.title(current.p)} · ${state.settings.company || 'Tree App'}`;
   paintTop();
   const el = document.getElementById('view');
+  if (!state.ready) {
+    morph(el, html`<div class="empty" role="status">Loading your work…<button class="btn" data-act="refresh">Retry</button></div>`);
+    return;
+  }
   morph(el, current.view.render(current.p));
   current.view.after?.(el, current.p);
   for (const a of document.querySelectorAll('[data-nav]')) {
@@ -192,7 +207,13 @@ const GLOBAL = {
     toast('Clocked out. Nice work.');
   }),
   logout: (el) => busy(el, async () => {
-    await api.post('logout');
+    try {
+      await api.post('logout');
+    } catch (err) {
+      if (err.status === 401) return signedOut();
+      if (err.status !== 0) throw err;
+      localStorage.setItem('signout-pending', '1');
+    }
     signedOut();
   }),
   refresh: () => sync(),
