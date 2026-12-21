@@ -9,6 +9,9 @@ export function showLogin(root, { setup, needsKey, company }, onDone) {
   const error = root.querySelector('.form-error');
   const button = form.querySelector('button[type=submit]');
   form.querySelector('input').focus();
+  form.querySelector('[data-request]')?.addEventListener('click', () => {
+    showRequest(root, () => showLogin(root, { setup, needsKey, company }, onDone));
+  });
 
   form.addEventListener('click', (e) => {
     const toggle = e.target.closest('[data-show-pass]');
@@ -55,9 +58,44 @@ function loginForm(company) {
       ${passField('Password', 'current-password')}
       <p class="form-error" role="alert"></p>
       <button class="btn primary big" type="submit">Sign in</button>
+      <button class="link request-link" type="button" data-request>Request an account</button>
       <p class="muted small">Forgot your password? Ask the owner to set a new one.</p>
     </form>
   </main>`;
+}
+
+function showRequest(root, back) {
+  root.innerHTML = String(html`<main class="auth">
+    <form class="auth-card">
+      <button class="link" type="button" data-back>${raw(icon('left', 18))} Back to sign in</button>
+      <h1>Request an account</h1>
+      <p class="muted">The owner will review your request and give you your sign-in details.</p>
+      <label class="field"><span>First name</span><input name="first" autocomplete="given-name" autocapitalize="words" maxlength="40" required></label>
+      <label class="field"><span>Last name</span><input name="last" autocomplete="family-name" autocapitalize="words" maxlength="40" required></label>
+      <p class="form-error" role="alert"></p>
+      <button class="btn primary big" type="submit">Send request</button>
+    </form>
+  </main>`);
+  const form = root.querySelector('form');
+  form.querySelector('[data-back]').onclick = back;
+  form.querySelector('input').focus();
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('[type=submit]');
+    button.disabled = true;
+    try {
+      await api.post('account-request', Object.fromEntries(new FormData(form)));
+      form.innerHTML = String(html`<div class="auth-mark">${raw(icon('check', 28))}</div>
+        <h1 role="status">Request sent</h1>
+        <p>The owner will give you a username and password once approved.</p>
+        <button class="btn primary big" type="button">Back to sign in</button>`);
+      form.querySelector('button').onclick = back;
+      form.querySelector('button').focus();
+    } catch (err) {
+      form.querySelector('.form-error').textContent = err.message;
+      button.disabled = false;
+    }
+  };
 }
 
 function setupForm(needsKey) {

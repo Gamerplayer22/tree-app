@@ -311,6 +311,45 @@ await step('only the office or the photographer can delete a photo', async () =>
   assert.equal((await owner('GET', `photo/${crewPhoto}/f`)).status, 404, 'deleted photos are gone');
 });
 
+await step('requests need both names, stay private and do not grant access', async () => {
+  const submit = data => stranger('POST', 'account-request', data);
+  assert.equal((await submit({ first: 'Sky', last: '  ' })).status, 400);
+  const before = (await owner('GET', 'sync?since=0')).data;
+  for (const first of ['Sky', 'sky']) {
+    const r = await submit({ first, last: 'Lee', role: 'owner', username: 'sky' });
+    assert.deepEqual(r.data, { ok: true });
+  }
+  assert.equal((await stranger('GET', 'sync?since=0')).status, 401);
+  const after = (await owner('GET', 'sync?since=' + before.rev)).data.data;
+  assert.equal(after.accountRequests.length, 1);
+  assert.equal(after.users.length, 0);
+  assert.equal((await crew('GET', 'sync?since=0')).data.data.accountRequests, undefined);
+  ids.request = after.accountRequests[0].id;
+  assert.equal((await crew('POST', 'dismiss-request', { id: ids.request })).status, 403);
+});
+
+await step('only one employee account can consume a request, with rollback on duplicate username', async () => {
+  const approve = (who, username) => who('POST', 'save', { ops: [{ t: 'users', new: true,
+    requestId: ids.request, password: 'testpass123', set: { username, name: 'Sky Lee', role: 'crew' } }] });
+  assert.equal((await approve(crew, 'sky.lee')).status, 403);
+  assert.equal((await approve(owner, 'owner')).status, 409);
+  assert.equal((await approve(owner, 'sky.lee')).status, 200);
+  assert.equal((await approve(owner, 'sky.lee2')).status, 409);
+  const roster = (await owner('GET', 'sync?since=0')).data.data;
+  assert.equal(roster.accountRequests.length, 0);
+  assert.equal(roster.users.filter(u => u.name === 'Sky Lee').length, 1);
+  assert.equal((await client()('POST', 'login', { username: 'sky.lee', password: 'testpass123' })).data.me.role, 'crew');
+});
+
+await step('owner can dismiss a request without creating a user', async () => {
+  await stranger('POST', 'account-request', { first: 'Pat', last: 'Jones' });
+  const req = (await owner('GET', 'sync?since=0')).data.data.accountRequests[0];
+  assert.equal((await owner('POST', 'dismiss-request', { id: req.id })).status, 200);
+  const data = (await owner('GET', 'sync?since=0')).data.data;
+  assert.equal(data.accountRequests.length, 0);
+  assert.ok(!data.users.some(u => u.name === 'Pat Jones'));
+});
+
 await step('turning a person off signs them out', async () => {
   await owner('POST', 'save', { ops: [{ t: 'users', id: ids.crewUser, set: { active: false } }] });
   const r = await crew('GET', 'sync?since=0');

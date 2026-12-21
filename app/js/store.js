@@ -4,7 +4,7 @@ import { api } from './api.js';
 import { today, byText } from './util.js';
 
 export const TABLES = ['users', 'services', 'crews', 'clients', 'places', 'jobs', 'invoices', 'times', 'photos'];
-export const state = { me: null, rev: 0, settings: {}, v: 0, ready: false, offline: false };
+export const state = { me: null, rev: 0, accountRequests: [], settings: {}, v: 0, ready: false, offline: false };
 export const db = Object.fromEntries(TABLES.map((t) => [t, new Map()]));
 
 // ---- change notifications ----
@@ -38,6 +38,7 @@ function apply(data = {}) {
       else db[t].set(row.id, row);
     }
   }
+  if (data.accountRequests) state.accountRequests = data.accountRequests;
   if (data.settings) Object.assign(state.settings, data.settings);
 }
 

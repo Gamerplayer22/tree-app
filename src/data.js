@@ -209,6 +209,7 @@ export async function sync(env, user, since) {
     ? db.prepare('SELECT * FROM times WHERE rev > ? AND user_id = ?').bind(since, user.id)
     : scoped(db, t, user, since ? 'rev > ?' : 'deleted = 0', since ? [since] : [])));
   stmts.push(db.prepare('SELECT k, v FROM settings WHERE rev > ?').bind(since));
+  if (user.role === 'owner') stmts.push(db.prepare('SELECT * FROM account_requests ORDER BY created'));
   const results = await db.batch(stmts);
   const out = { rev, me: meShape(user), full: since === 0, reset, data: {} };
   tables.forEach((t, i) => {
@@ -219,6 +220,7 @@ export async function sync(env, user, since) {
     if (crew && !PUBLIC_SETTINGS.includes(k)) continue;
     settings[k] = parse(v, v);
   }
+  if (user.role === 'owner') out.data.accountRequests = results[tables.length + 1].results;
   out.data.settings = settings;
   return out;
 }
@@ -269,6 +271,7 @@ export async function save(env, user, ops) {
   const touched = {};
   const touch = (t, rowId) => (touched[t] ||= new Set()).add(rowId);
   const gone = [];
+  let approval = null;
   let settingsTouched = false;
 
   for (const op of ops) {
@@ -336,9 +339,18 @@ export async function save(env, user, ops) {
         extraCols = ', no';
         extraVals = `, CAST((SELECT v FROM meta WHERE k = '${counter}') AS TEXT)`;
       }
-      stmts.push(db.prepare(
-        `INSERT INTO ${t} (id, ${cols.join(', ')}${extraCols}, rev) VALUES (?, ${cols.map(() => '?').join(', ')}${extraVals}, ${REV})`
-      ).bind(rowId, ...values));
+      const insert = `INSERT INTO ${t} (id, ${cols.join(', ')}${extraCols}, rev)`;
+      const params = `?, ${cols.map(() => '?').join(', ')}${extraVals}, ${REV}`;
+      if (t === 'users' && op.requestId != null) {
+        if (ops.length !== 1 || !set.pass) throw new Bad('Set a password and approve one request at a time.');
+        approval = id()(op.requestId);
+        // Create and consume together. A stale or dismissed request cannot create a user.
+        stmts.push(db.prepare(`${insert} SELECT ${params} WHERE EXISTS (SELECT 1 FROM account_requests WHERE id = ?)`)
+          .bind(rowId, ...values, approval));
+        stmts.push(db.prepare('DELETE FROM account_requests WHERE id = ? RETURNING id').bind(approval));
+      } else {
+        stmts.push(db.prepare(`${insert} VALUES (${params})`).bind(rowId, ...values));
+      }
     } else {
       const cols = Object.keys(set);
       if (!cols.length) continue;
@@ -350,7 +362,8 @@ export async function save(env, user, ops) {
   }
 
   try {
-    await db.batch(stmts);
+    const result = await db.batch(stmts);
+    if (approval && !result.at(-1).results.length) throw new Bad('This request was already handled.', 409);
   } catch (err) {
     if (/UNIQUE/.test(String(err?.message))) throw new Bad('That username is already taken.', 409);
     throw err;

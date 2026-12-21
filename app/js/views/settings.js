@@ -3,7 +3,7 @@
 import { html, raw, uid, plural, mapApp } from '../util.js';
 import { api } from '../api.js';
 import {
-  db, state, save, isOwner, team, crews, services, changed, resync, me,
+  db, state, save, isOwner, team, crews, services, changed, resync, sync, me,
 } from '../store.js';
 import { ic, openSheet, closeSheet, busy, toast, confirmBox, avatar, roleName, fail } from '../ui.js';
 
@@ -36,6 +36,18 @@ export default {
         if (err.name !== 'AbortError') throw err;
       }
     }),
+    'review-request': (el) => {
+      const request = state.accountRequests.find(r => r.id === el.dataset.id);
+      if (request) openSheet(userSheet(null, request));
+    },
+    'dismiss-request': async (el) => {
+      const id = el.dataset.id;
+      if (!await confirmBox('Dismiss this account request?', { yes: 'Dismiss' })) return;
+      await busy(el, async () => {
+        await api.post('dismiss-request', { id });
+        await sync();
+      });
+    },
     'add-user': () => openSheet(userSheet(null)),
     'edit-user': (el) => openSheet(userSheet(el.dataset.id)),
     'add-crew': () => openSheet(crewSheet(null)),
@@ -198,13 +210,22 @@ function status(u) {
 
 function teamTab() {
   const everyone = [...db.users.values()].sort((a, b) => (b.active - a.active) || a.name.localeCompare(b.name));
-  return html`<section class="panel">
+  return html`${state.accountRequests.length ? html`<section class="panel">
+    <header class="panel-head"><h2>Account requests <span class="count">${state.accountRequests.length}</span></h2></header>
+    <p class="muted small">Confirm each name with the employee before creating an account.</p>
+    <ul class="rows">${state.accountRequests.map(r => html`<li class="request-row" data-key="${r.id}">
+      <div class="grow"><b>${r.first_name} ${r.last_name}</b><small class="muted">${new Date(r.created).toLocaleDateString()}</small></div>
+      <button type="button" class="btn ghost" data-act="dismiss-request" data-id="${r.id}">Dismiss</button>
+      <button type="button" class="btn primary" data-act="review-request" data-id="${r.id}">Review</button>
+    </li>`)}</ul>
+  </section>` : ''}
+  <section class="panel">
     <header class="panel-head"><h2>Team <span class="count">${everyone.filter((u) => u.active).length}</span></h2>
-      <button class="btn primary" type="button" data-act="add-user">${ic('plus', 18)}<span>Add a person</span></button></header>
+      <button class="btn primary" type="button" data-act="add-user">${ic('plus', 18)}<span>Add employee</span></button></header>
     <table class="table team">
       <thead><tr><th>Name</th><th>Username</th><th>Role</th><th>Sign in</th><th></th></tr></thead>
       <tbody>${everyone.map((u) => html`<tr data-key="${u.id}">
-        <td><span class="name-chip">${avatar(u.id, 26)} <b>${u.name}</b>${u.id === me().id ? html` <span class="muted">(you)</span>` : ''}</span></td>
+        <td><span class="name-chip">${avatar(u.id, 26)} <span class="roster-name"><b>${u.name}</b><small class="muted">${u.username}</small></span>${u.id === me().id ? html` <span class="muted">(you)</span>` : ''}</span></td>
         <td>${u.username}</td><td>${roleName(u.role)}</td><td>${status(u)}</td>
         <td class="num"><button class="btn sm" type="button" data-act="edit-user" data-id="${u.id}">Edit</button></td>
       </tr>`)}</tbody>
@@ -224,11 +245,16 @@ function teamTab() {
   </section>`;
 }
 
-function userSheet(id) {
+function userSheet(id, request = null) {
   const u = id ? db.users.get(id) : null;
   const self = id === me().id;
   const d = { name: u?.name || '', username: u?.username || '', role: u?.role || 'crew', phone: u?.phone || '', color: u?.color || COLORS[(db.users.size + 1) % COLORS.length], active: u ? Boolean(u.active) : true, password: '' };
-  const s = { title: () => (u ? u.name : 'Add a person'), newPass: !u };
+  if (request) {
+    d.name = request.first_name + ' ' + request.last_name;
+    d.username = d.name.normalize('NFKD').toLowerCase().replace(/\s+/g, '.').replace(/[^a-z0-9.]/g, '').slice(0, 40);
+    if (!/[a-z0-9]/.test(d.username)) d.username = '';
+  }
+  const s = { title: () => (u ? u.name : 'Create employee account'), newPass: !u };
   s.render = () => html`<form class="form" data-form="noop" autocomplete="off">
     <label class="field"><span>Name</span><input name="name" value="${d.name}" maxlength="80" data-in="f" autofocus></label>
     <div class="grid2">
@@ -237,13 +263,13 @@ function userSheet(id) {
     </div>
     <label class="field"><span>Phone</span><input name="phone" type="tel" value="${d.phone}" maxlength="40" data-in="f"></label>
     ${swatches('color', COLORS, d.color, 'Color on the schedule')}
-    ${s.newPass ? html`<label class="field"><span>${u ? 'New password' : 'Password'} (8 or more characters)</span><input name="password" type="text" autocomplete="off" minlength="8" value="${d.password}" data-in="f"><small class="muted">Tell them this password. They can change it in Settings.</small></label>`
+    ${s.newPass ? html`<label class="field"><span>${u ? 'New password' : 'Password'} (8 or more characters)</span><input name="password" type="password" autocomplete="new-password" minlength="8" value="${d.password}" data-in="f"><small class="muted">Tell them this password. They can change it in Settings.</small></label>`
       : html`<button class="btn" type="button" data-act="new-pass">${ic('key', 18)}<span>${u?.has_pass ? 'Set a new password' : 'Set a password'}</span></button>`}
     ${u && !self ? html`<label class="check"><input type="checkbox" name="active" data-in="f"${raw(d.active ? ' checked' : '')}> Can sign in (turn off when someone leaves)</label>` : ''}
   </form>`;
   s.foot = () => html`${u && !self ? html`<button class="btn ghost danger" type="button" data-act="delete">${ic('trash', 18)}<span>Delete</span></button>` : ''}
     <button class="btn" type="button" data-act="close-sheet">Cancel</button>
-    <button class="btn primary" type="button" data-act="save">${u ? 'Save' : 'Add person'}</button>`;
+    <button class="btn primary" type="button" data-act="save">${u ? 'Save' : 'Create account'}</button>`;
   s.input = {
     f: (el) => {
       d[el.name] = el.type === 'checkbox' ? el.checked : el.value;
@@ -263,7 +289,7 @@ function userSheet(id) {
       if (!set.name || !set.username) throw new Error('Add a name and a username.');
       if (!u) {
         if (d.password.length < 8) throw new Error('Give them a password with 8 or more characters.');
-        await save({ t: 'users', id: uid(), new: true, set, password: d.password });
+        await save({ t: 'users', id: uid(), new: true, set, password: d.password, requestId: request?.id });
         toast(`${set.name} can sign in now as “${set.username}”.`);
       } else {
         await save({ t: 'users', id, set });

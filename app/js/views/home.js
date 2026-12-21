@@ -6,7 +6,7 @@ import {
   plural, weekStart, parseDay, totals,
 } from '../util.js';
 import {
-  db, state, isOffice, jobsOn, visibleJob, invoicesOfJob, placeOfJob, clientName, userName, save, isMine, changed,
+  db, state, isOwner, isOffice, jobsOn, visibleJob, invoicesOfJob, placeOfJob, clientName, userName, save, isMine, changed,
 } from '../store.js';
 import { svcDot, people, jobLabel, empty, ic, avatar, busy, toast } from '../ui.js';
 import { payState, payLabel } from './job.js';
@@ -145,6 +145,9 @@ function officeHome() {
   const invRows = [...ready.map((j) => ['ready', j]), ...unpaid.map((i) => ['unpaid', i])];
 
   return html`<div class="home-grid office-day">
+    ${isOwner() && state.accountRequests.length ? html`<a class="pending-link" href="#/settings/team">
+      ${ic('team', 20)}${plural(state.accountRequests.length, 'account request')} pending <span>Review ${ic('right', 17)}</span>
+    </a>` : ''}
     ${dayHeader(day, daily)}
     <section aria-label="Daily schedule" class="agenda">
       ${tj.length ? html`<div class="agenda-labels"><span>Time</span><span>Client & location</span><span>Work</span><span>Crew</span><span>Status</span></div>

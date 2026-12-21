@@ -43,8 +43,10 @@ async function api(req, env, url) {
   }
   // Photo uploads arrive as a form (the picture file), everything else as JSON.
   const upload = post && path === 'photos';
+  if (path === 'account-request' && Number(req.headers.get('content-length')) > 2048) throw new Bad('Request too large.', 413);
   const body = post && !upload ? await readBody(req) : null;
 
+  if (path === 'account-request' && post) return requestAccount(req, env, body);
   if (path === 'login' && post) return login(req, env, body);
   if (path === 'setup' && post) return setup(req, env, body);
 
@@ -70,6 +72,11 @@ async function signedIn(req, env, url, path, post, body, user) {
       case 'logout':
         await endSession(env, req);
         return json({ ok: true }, 200, { 'set-cookie': sessionCookie(req, '', 0) });
+      case 'dismiss-request':
+        if (user.role !== 'owner') throw new Bad('Only the owner can manage account requests.', 403);
+        if (typeof body?.id !== 'string') throw new Bad('Choose a request.');
+        await env.DB.prepare('DELETE FROM account_requests WHERE id = ?').bind(body.id).run();
+        return json({ ok: true });
       case 'save': return json(await save(env, user, body?.ops));
       case 'clock': return json(await clock(env, user, body));
       case 'password': return json(await changePassword(env, user, body));
@@ -96,6 +103,28 @@ async function signedIn(req, env, url, path, post, body, user) {
     }
   }
   return json({ error: 'Not found.' }, 404);
+}
+
+async function requestAccount(req, env, body) {
+  const keys = [`request:${req.headers.get('cf-connecting-ip') || 'local'}`];
+  if (await throttled(env, keys)) throw new Bad('Too many requests. Please try again in 15 minutes.', 429);
+  const name = value => {
+    if (typeof value !== 'string') throw new Bad('Enter your first and last name.');
+    const text = value.normalize('NFC').trim().replace(/\s+/gu, ' ');
+    if (text.length > 40 || !/\p{L}/u.test(text) || /[\p{Cc}\p{Cf}<>]/u.test(text)) {
+      throw new Bad('Use a first and last name of up to 40 characters each.');
+    }
+    return text;
+  };
+  const first = name(body?.first);
+  const last = name(body?.last);
+  if ((first + ' ' + last).length > 80) throw new Bad('Shorten your name to 80 characters.');
+  await noteFailure(env, keys);
+  // A repeat submission gets the same response without exposing the pending list.
+  await env.DB.prepare(`INSERT OR IGNORE INTO account_requests (id, first_name, last_name, created)
+    SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE role = 'owner' AND active = 1 AND deleted = 0)`)
+    .bind(randomId(), first, last, Date.now()).run();
+  return json({ ok: true });
 }
 
 async function login(req, env, body) {

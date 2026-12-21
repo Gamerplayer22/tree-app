@@ -84,12 +84,17 @@ async function enter(me) {
 }
 
 const sessions = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tree-session') : null;
-sessions?.addEventListener('message', () => location.reload());
+sessions?.addEventListener('message', resetSessionPage);
+
+function resetSessionPage() {
+  history.replaceState(null, '', '/');
+  location.reload();
+}
 window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
 
 function signedOut() {
   sessions?.postMessage('logout');
-  location.reload();
+  resetSessionPage();
 }
 
 // ---- top navigation ----

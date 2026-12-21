@@ -200,6 +200,21 @@ input::placeholder, textarea::placeholder { color: #8b958f; }
 .pass input { padding-right: 48px; }
 .pass .icon-btn { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); }
 
+.request-link { min-height: 44px; justify-content: center; font-size: .94rem; margin: -8px 0; }
+.pending-link, .request-row, .pending-link span { display: flex; align-items: center; gap: 8px; }
+.pending-link { padding: 12px 16px; border: 1px solid #b8dacb; background: var(--brand-soft); border-radius: 10px; font-weight: 600; }
+.pending-link span { margin-left: auto; }
+.request-row { padding: 12px 16px; flex-wrap: wrap; }
+.request-row .grow { display: grid; overflow-wrap: anywhere; min-width: 100px; }
+.roster-name { display: grid; overflow-wrap: anywhere; }
+.roster-name small { display: none; }
+@media (max-width: 600px) {
+  .roster-name small { display: block; }
+  .team .name-chip { flex-wrap: wrap; }
+  .request-row .btn { padding-inline: 10px; }
+  .pending-link { font-size: .9rem; padding: 12px; }
+}
+
 /* ---- frame ---- */
 .shell { min-height: 100vh; min-height: 100dvh; }
 

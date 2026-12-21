@@ -20,6 +20,19 @@ Who can do what:
 - **Supervisor:** clients, jobs, the schedule, estimates, invoices, stats and hours.
 - **Crew:** their schedule, clocking in and out, starting and finishing their own jobs, and notes. Crews never see prices.
 
+## Employee accounts
+
+Employees can select **Request an account** under Sign in and enter their first
+and last names. This sends an unverified name to the owner. The owner can
+follow the Home notification or open **Settings → Team and crews**. Verify
+the person before selecting **Review**, then set their username, role and
+password. Give the employee their sign-in details privately. **Dismiss**
+removes a request. **Add employee** creates an account without a request.
+
+This change requires migration 0003. Apply local migrations with
+`npm run db:local` when updating an existing checkout. Apply remote migrations
+before deploying the updated Worker.
+
 ## Run it on your computer
 
 You need [Node.js](https://nodejs.org) 22 or newer. Then, in this folder:
