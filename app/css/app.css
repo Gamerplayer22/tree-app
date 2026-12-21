@@ -252,8 +252,10 @@ input::placeholder, textarea::placeholder { color: #8b958f; }
   .toolbar-in, .main { padding-inline: 13px; }
   .brand { font-size: 1.07rem; gap: 5px; }
   .account a { display: none; }
-  .account .clock { min-width: min(43vw,184px); }
-  .account .clock.on { font-size: 1rem; padding-inline: 8px; }
+  .account .clock { min-width: clamp(122px, 35vw, 144px); min-height: 46px; gap: 7px; font-size: 1.05rem; border-radius: 9px; }
+  .account .clock svg { width: 20px; height: 20px; }
+  .account .clock.on { font-size: .96rem; padding-inline: 10px; gap: 6px; }
+  .account .clock.on small { font-size: .88rem; }
 }
 @media(max-width: 360px) {
   .toolbar-in, .main { padding-inline: 10px; }
