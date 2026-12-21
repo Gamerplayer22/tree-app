@@ -358,8 +358,11 @@ input::placeholder, textarea::placeholder { color: #8b958f; }
 .home-grid .panel > .muted, .home-grid .big-num { padding: 12px 20px; }
 .home-grid .more { margin: 12px 20px; }
 .field-day { grid-template-columns: minmax(0,1.8fr) minmax(340px,1fr); }
-.assignments header { margin-bottom: 16px; justify-content: space-between; }
-.field-day .job-card + .job-card { margin-top: 16px; }
+.field-day { align-items: start; }
+.field-day .stack { align-content: start; }
+.field-day .week-total { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 16px; align-items: center; justify-content: space-between; }
+.week-total strong { font-size: 1.65rem; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.week-total small { color: var(--ink-2); font-size: 1rem; font-weight: 500; }
 .field-day .job-card[data-stage=in_progress] { border-color: #70ad96; box-shadow: inset 4px 0 #167655; }
 .field-day .job-open { grid-template-columns: 1fr auto 20px; gap: 8px 12px; padding: 18px 20px; }
 .field-day .job-time { color: #126449; font-size: 1.15rem; }
@@ -373,8 +376,7 @@ input::placeholder, textarea::placeholder { color: #8b958f; }
 .field-day .job-open > svg { grid-area: 1/3; }
 .site-info { margin: 0 18px 14px; background: #fff3da; padding: 12px; border-radius: 8px; color: #6b3b08; overflow-wrap: anywhere; font-weight: 550; }
 .job-acts { padding: 0 18px 18px; flex-wrap: wrap; }
-.job-acts .btn { min-height: 56px; font-size: 1.07rem; font-weight: 620; flex: 1; }
-.job-acts a[href^="tel:"] { flex: none; width: 56px; }
+.job-acts .btn { font-weight: 620; }
 @media(max-width: 1140px) {
   .home-grid h1 { flex-direction: column; align-items: start; }
   .agenda-labels, .agenda .job-open { padding-inline: 16px; grid-template-columns: 82px 1.55fr 1.35fr .9fr 122px 16px; gap: 12px; }
@@ -443,10 +445,8 @@ input::placeholder, textarea::placeholder { color: #8b958f; }
   .site-info { margin-inline: 12px; }
   .job-acts { padding: 0 12px 14px; gap: 7px; }
   .job-acts .btn { padding-inline: 6px; font-size: 1rem; gap: 5px; }
-  .job-acts a[href^="tel:"] { width: 49px; }
 }
 @media(max-width: 370px) {
-  .job-acts .btn:not([href^="tel:"]) svg { display: none; }
   .agenda .job-open { grid-template-columns: 64px minmax(0,1fr) auto; padding: 13px 11px; column-gap: 6px; }
   .agenda .job-time { font-size: .88rem; }
   
@@ -1241,9 +1241,7 @@ dialog.confirm form { display: grid; gap: 14px; }
   .agenda .job-team { margin-top: 6px; }
 
   /* Crew: my day */
-  .field-day .assignments .day-date { margin: -6px 0 4px; }
   .field-day .job-card { border-bottom: 1px solid var(--line); padding-bottom: 6px; }
-  .field-day .job-card + .job-card { margin-top: 0; }
   .field-day .job-card[data-stage=in_progress] { box-shadow: none; border-color: var(--line); }
   .field-day .job-open { padding: 18px 2px 10px; gap: 4px 8px; }
   .field-day .job-open:hover { background: transparent; }
@@ -1255,7 +1253,6 @@ dialog.confirm form { display: grid; gap: 14px; }
   .site-info svg { flex: none; margin-top: 1px; }
   .job-acts { padding: 0 0 10px; gap: 8px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
   .job-acts .btn { min-height: 54px; font-size: 1rem; border-radius: 12px; padding-inline: 6px; gap: 6px; }
-  .job-acts a[href^="tel:"] { width: auto; }
   .job-acts .btn:not(.primary) { background: var(--fill); border-color: var(--fill); }
   .field-tools { border: 0; gap: 8px; padding-bottom: 12px; }
   .field-tools .link { min-height: 46px; border-radius: 12px; border: 1px solid var(--line); color: var(--ink); font-weight: 600; }
@@ -1704,14 +1701,64 @@ html body .agenda-labels { background: #f4f7f6; padding-left: 16px; padding-righ
 html body .day-main, html body .home-grid .stack { gap: 14px; }
 html body .day-stats { border: 1px solid var(--card-line); }
 
-/* crew: one card per job */
-html body .field-day .job-list { display: grid; gap: 12px; }
-html body .field-day .job-card { padding: 0; border-bottom: 1px solid var(--card-line); }
-html body .field-day .job-open { padding: 16px 16px 8px; }
-html body .field-day .site-info { margin: 4px 16px 12px; }
-html body .field-day .job-acts { padding: 0 16px 10px; }
-html body .field-day .field-tools { padding: 0 16px 16px; }
+/* My day uses a time column and one row of tools on larger screens. */
+.field-day .visit-actions { --secondary-fill: transparent; --secondary-radius: 9px; }
+.field-day .job-acts:not(:has(*)) { display: none; }
+.field-day .site-info svg { flex: none; }
+.visit-actions .file-btn input { width: 100%; height: 100%; min-width: 0; padding: 0; font-size: 0; }
+.field-day .day-progress { margin: 0; }
+.field-day .day-progress progress { min-width: 0; }
+html body .field-day .job-list { display: grid; grid-template-columns: minmax(0, 1fr); }
 html body .leg { border: 0; justify-content: center; padding: 0; margin: -4px 0; }
+@media (min-width: 900px) {
+  .assignments { container-type: inline-size; --time-column: 104px; }
+  .field-day .day-progress progress { width: clamp(90px, 12vw, 180px); }
+  html body .field-day .assignments .job-card { border: 0; border-radius: 0; box-shadow: none; }
+  html body .field-day .assignments .job-card + .job-card { border-top: 1px solid var(--line); }
+  html body .field-day .leg { padding: 7px 12px; background: var(--page); margin: 0; }
+  .field-day .job-open { grid-template-columns: var(--time-column) minmax(0,1fr) auto 20px; gap: 5px 0; padding: 18px 16px 12px; align-items: baseline; }
+  .field-day .job-open .job-time { grid-area: 1 / 1; font-size: 1rem; }
+  .field-day .job-open .job-customer { grid-area: 1 / 2; padding-right: 10px; }
+  .field-day .job-customer b { font-size: 1.2rem; }
+  .field-day .job-customer > span { font-size: .94rem; color: var(--ink-2); }
+  .field-day .job-open .state { grid-area: 1 / 3; margin-right: 10px; }
+  .field-day .job-open > svg { grid-area: 1 / 4; align-self: start; margin-top: 4px; }
+  .field-day .job-open .job-work { grid-area: 2 / 2 / auto / -1; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; font-size: 1rem; }
+  .field-day .job-work .svc { margin: 0; }
+  .field-day .site-info { margin: 0 16px 10px calc(16px + var(--time-column)); padding: 9px 12px; font-size: .925rem; }
+  .field-day .visit-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; padding: 0 16px 14px calc(6px + var(--time-column)); }
+  .visit-actions .job-acts:has(*), .visit-actions .field-tools { display: contents; }
+  html body .visit-actions :is(.btn:not(.primary), .link) { color: var(--brand-ink); }
+  .visit-actions :is(.btn, .link) { flex: none; min-height: 44px; font-size: .925rem; font-weight: 600; padding: 0 10px; gap: 7px; color: var(--brand-ink); }
+  .visit-actions .btn.primary { min-width: 132px; order: 1; margin-left: auto; padding-inline: 18px; border-radius: 10px; color: white; }
+  .visit-actions :is(.btn, .link):hover { --secondary-fill: var(--fill); }
+  .visit-actions svg { width: 18px; height: 18px; }
+  @container (max-width: 780px) {
+    .field-day .visit-actions { padding-left: 8px; gap: 2px; }
+    .visit-actions :is(.btn, .link) { padding-inline: 7px; gap: 5px; }
+    .visit-actions .btn.primary { min-width: 118px; padding-inline: 9px; }
+  }
+  @container (max-width: 590px) {
+    .visit-actions :is(.btn, .link) { padding-inline: 5px; font-size: .875rem; }
+    .visit-actions .btn.primary { min-width: 110px; }
+  }
+}
+@media (max-width: 899px) {
+  html body .field-day .assignments.panel { border: 0; box-shadow: none; background: none; border-radius: 0; overflow: visible; }
+  html body .field-day .assignments.panel > .panel-head { background: none; padding: 0; min-height: 0; border: 0; margin: 0 0 10px; gap: 4px 12px; }
+  .assignments .sec-ic { display: none; }
+  .assignments .day-progress { flex: 1 1 220px; }
+  html body .field-day .job-list { gap: 12px; }
+  html body .field-day .job-card { padding: 0; }
+  html body .field-day .job-open { padding: 16px 16px 8px; }
+  html body .field-day .site-info { margin: 4px 16px 12px; }
+  html body .field-day .job-acts { padding: 0 16px 10px; }
+  .field-day .job-acts { --secondary-fill: var(--fill); }
+  .field-day [data-stage=done] .visit-actions { display: grid; grid-auto-columns: minmax(0,1fr); grid-auto-flow: column; border-top: 1px solid var(--line); padding: 6px; }
+  html body .field-day [data-stage=done] :is(.job-acts, .field-tools) { display: contents; }
+  html body .field-day [data-stage=done] .visit-actions :is(.link,.btn) { --secondary-fill: transparent; flex-direction: column; gap: 4px; font-size: .81rem; font-weight: 600; color: var(--brand-ink); padding: 0; min-height: 52px; }
+  html body .field-day [data-stage=done] .visit-actions svg { width: 18px; height: 18px; }
+}
 
 /* client record */
 html body .record { background: transparent; border: 0; padding: 0; gap: 14px; box-shadow: none; }

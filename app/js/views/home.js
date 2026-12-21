@@ -137,17 +137,19 @@ function jobCard(job, { actions = false } = {}) {
       ${ic('right', 19)}
     </button>
     ${actions && place?.notes ? html`<p class="site-info">${ic('alert', 19)}${place.notes}</p>` : ''}
-    ${actions ? html`<div class="job-acts">
-      ${call ? html`<a class="btn" href="${call}" aria-label="Call ${clientName(job.client_id)}">${ic('phone', 20)}Call</a>` : ''}
-      ${dir ? html`<a class="btn" href="${dir}" target="_blank" rel="noopener">${ic('directions', 19)}Directions</a>` : ''}
-      ${job.status === 'scheduled' && canWork(job) ? html`<button class="btn primary" type="button" data-act="start" data-id="${job.id}">${ic('play', 19)}Start job</button>` : ''}
-      ${job.status === 'in_progress' && canWork(job) ? html`<button class="btn primary" type="button" data-act="finish" data-id="${job.id}">${ic('check', 20)}Mark done</button>` : ''}
-    </div>
-    <div class="field-tools">
-      ${omw ? html`<a class="link" href="${omw}">${ic('send', 17)}On my way</a>` : ''}
-      <button type="button" class="link" data-act="job-note" data-id="${job.id}">${ic('edit', 17)}Note</button>
-      <label class="link file-btn">${ic('camera', 19)}Photo<input type="file" accept="image/*" multiple data-change="photo-add" data-owner="jobs" data-id="${job.id}"></label>
-    </div>` : ''}
+    ${actions ? html`<footer class="visit-actions">
+      <div class="job-acts">
+        ${call ? html`<a class="btn" href="${call}" aria-label="Call ${clientName(job.client_id)}">${ic('phone', 20)}Call</a>` : ''}
+        ${dir ? html`<a class="btn" href="${dir}" target="_blank" rel="noopener">${ic('directions', 19)}Directions</a>` : ''}
+        ${job.status === 'scheduled' && canWork(job) ? html`<button class="btn primary" type="button" data-act="start" data-id="${job.id}">${ic('play', 19)}Start job</button>` : ''}
+        ${job.status === 'in_progress' && canWork(job) ? html`<button class="btn primary" type="button" data-act="finish" data-id="${job.id}">${ic('check', 20)}Mark done</button>` : ''}
+      </div>
+      <div class="field-tools">
+        ${omw ? html`<a class="link" href="${omw}">${ic('send', 17)}On my way</a>` : ''}
+        <button type="button" class="link" data-act="job-note" data-id="${job.id}">${ic('edit', 17)}Note</button>
+        <label class="link file-btn">${ic('camera', 19)}Photo<input type="file" accept="image/*" multiple data-change="photo-add" data-owner="jobs" data-id="${job.id}"></label>
+      </div>
+    </footer>` : ''}
   </article>`;
 }
 
@@ -298,6 +300,7 @@ function teamToday() {
 function crewHome() {
   const priority = (j) => j.status === 'in_progress' ? 0 : j.status === 'done' ? 2 : 1;
   const tj = jobsOn(today()).filter(visibleJob).sort((a, b) => priority(a) - priority(b));
+  const completed = tj.filter(j => j.status === 'done').length;
   const upcoming = [];
   for (let i = 1; i <= 7; i++) {
     const day = addDays(today(), i);
@@ -309,12 +312,14 @@ function crewHome() {
   const ms = mine.reduce((sum, t) => sum + shiftMs(t, monday, nextMonday), 0);
 
   return html`<div class="home-grid field-day">
-    <section class="assignments" aria-label="My jobs today">
-      <p class="day-date">${fmtDay(today(), { weekday: 'long', month: 'long', day: 'numeric' })}</p>
-      ${tj.length ? html`<div class="day-progress">
-        <span><b>${tj.filter((j) => j.status === 'done').length}</b> of ${tj.length} done</span>
-        <progress max="${tj.length}" value="${tj.filter((j) => j.status === 'done').length}" aria-label="Jobs done today"></progress>
-      </div>` : ''}
+    <section class="assignments panel" aria-label="My jobs today">
+      <header class="panel-head">
+        <h2 class="day-date">${secIcon('schedule')}${fmtDay(today(), { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
+        ${tj.length ? html`<div class="day-progress">
+          <span><b>${completed}</b> of ${tj.length} done</span>
+          <progress max="${tj.length}" value="${completed}" aria-label="Jobs done today"></progress>
+        </div>` : ''}
+      </header>
       ${tj.length
       ? html`<div class="job-list">${tj.map((j, i) => {
         const prev = tj[i - 1];
@@ -330,8 +335,10 @@ function crewHome() {
           <span class="grow"><b>${clientName(j.client_id)}</b><span class="muted">${j.title || 'Job'}</span></span>
           <span class="row-meta"><b>${relDay(j.date)}</b><small>${j.time ? fmtTime(j.time) : ''}</small></span></button></li>`)}
       </ul>` : empty('Nothing else this week.'), '', 'calplus', 'green')}
-      ${section('My hours this week', null, html`<p class="big-num">${fmtHours(ms)}<small> h</small></p>
-        <p class="muted">${plural(mine.length, 'shift')} since Monday</p>`, '', 'clock', 'blue')}
+      ${section('My hours this week', null, html`<div class="week-total">
+        <strong>${fmtHours(ms)}<small> h</small></strong>
+        <span class="muted">${plural(mine.length, 'shift')} since Monday</span>
+      </div>`, '', 'clock', 'blue')}
     </div>
   </div>`;
 }
